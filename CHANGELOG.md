@@ -1,5 +1,45 @@
 # Changelog
 
+## 2.0.0
+
+Lessons from producing a complete industrial visit report end to end.
+
+**Format from the brief**
+- `page_size` (letter / a4), `margins_cm`, `body_font`, `body_size_pt` (headings and tables follow),
+  `line_spacing`, `toc_depth` and `cover_fonts`, on `create_document` and `update_document_settings`,
+  in the plan checklist, or saved once with `set_profile(document_defaults=...)`.
+- File metadata: the student is author and last modified by; title and subject from the document;
+  revision reset and comments cleared.
+- `citations` setting (all / external_only / none) and `refer_to_figures`, both enforced by
+  `check_document`.
+
+**Layout**
+- Keep-with-next only on image→caption (it used to drag the text before an image onto the next page).
+- Table rows never split; tables up to 15 rows stay on one page; long ones repeat their header row.
+- Portrait photos default to about 8 cm tall; new image options `rotate`, `crop`, `max_height_cm` and
+  `scale`; profile blocks take `scale` and `max_height_cm` (and per-photo options).
+- `edit_image`: rotate, crop or shrink into a new file, keeping the original and its description.
+- `layout_check`: renders the PDF from a copy and reports half-empty pages (with a fix), split tables,
+  oversized pictures and pages per section, and saves a contact sheet of every page.
+
+**Workflow**
+- Previous versions kept automatically in `<name> versions/` on every rebuild (`keep_versions`).
+- Review rounds: `add_review_comments` (hold mode), `import_review_comments` (notes on a PDF, matched to
+  their section), `review_comments`, and `batch_edit` (preview, then one rebuild for all changes).
+- `export_pdf`: `pdf_name` for the brief's file name; refuses to export an old copy when a newer build
+  had to be saved as "(new)"; records the exported state so later rebuilds don't mistake Word's field
+  refresh for hand edits.
+- `check_course_scope`: terms the course material never uses, with the course's own wording.
+- Plan checklist: "only what was seen" and "stay inside the course" options; writing-guide sections
+  for matching the brief, course scope, observed-only visit reports, review rounds and the final layout
+  pass.
+
+**Checks and fixes**
+- New checks: symbols typed as text (`n_s`), loose units (`kN m`, `m3/h`, `degrees C`), "photograph
+  review" / "the evidence shows" wording.
+- IEEE references: organisation authors kept whole (also `{Name}`), no "Tech. Rep..", titles ending
+  in "?" keep their mark, references without a date no longer end in `," .`.
+
 ## 1.8.0
 
 **First-hand voice for lab and visit reports**

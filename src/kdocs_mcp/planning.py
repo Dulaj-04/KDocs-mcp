@@ -22,6 +22,14 @@ DEFAULT_SETTINGS = {
     "figure_captions": False,
     "toc": False,
     "export_pdf": True,
+    "page_size": "letter",
+    "margins_cm": "",
+    "body_font": "",
+    "body_size_pt": "",
+    "line_spacing": "",
+    "toc_depth": 3,
+    "citations": "all",
+    "refer_to_figures": True,
 }
 
 SETTING_HELP = {
@@ -34,6 +42,14 @@ SETTING_HELP = {
     "figure_captions": "Caption every figure (Figure n: ...)",
     "toc": "Table of contents after the cover",
     "export_pdf": "Also save a PDF at the end",
+    "page_size": "Paper: letter (house style) or a4 (if the brief says A4)",
+    "margins_cm": "Margins in cm on all sides (empty = house style 1.8 cm top/bottom, 1.3 cm sides)",
+    "body_font": "Body font (empty = house style; e.g. Times New Roman if the brief says so)",
+    "body_size_pt": "Body font size in pt (empty = house style)",
+    "line_spacing": "Line spacing (empty = 1.15; 1.0 = single)",
+    "toc_depth": "Contents page lists headings down to this level (1 = main headings only)",
+    "citations": "Citations: all, external_only (no lecture-note citations) or none",
+    "refer_to_figures": "Refer to figures in the text (\"as shown in Figure 2\")",
 }
 
 # Content requirements shown as a tick list. (key, label, default)
@@ -48,6 +64,8 @@ REQUIREMENTS = [
     ("ieee_references", "Cite sources with IEEE references [1], [2] ...", True),
     ("include_code", "Include program code (labs)", False),
     ("include_photos_screenshots", "Include my photos / screenshots", False),
+    ("observed_only", "Visit/lab report: only what was seen gets a sub-heading; unseen topics get one general sentence at most", False),
+    ("course_terms_only", "Keep to the course syllabus and its terms; untaught topics only in simple general words", True),
     ("equipment_profiles", "One sub-section per named item (e.g. each motor): its data as points, its photos right there, then the discussion", False),
     ("student_voice", "Write in a plain undergraduate voice (no AI-sounding wording)", True),
     ("my_input_sections", "Ask for my own input (results, problems, conclusions) before writing the sections I tick", True),

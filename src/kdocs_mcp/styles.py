@@ -54,6 +54,17 @@ class TemplateStyle:
     def with_overrides(self, **kw) -> "TemplateStyle":
         return replace(self, **{k: v for k, v in kw.items() if v is not None})
 
+    def with_font(self, font: str | None, size: float | None = None, cover_too: bool = False) -> "TemplateStyle":
+        """One font for the body, headings and tables (and the cover if asked), e.g. a brief that says
+        'Times New Roman 12 pt'. Heading sizes keep their relation to the body size."""
+        if not font and not size:
+            return self
+        font = font or self.body_font
+        scale = (size / self.body_size) if size else 1.0
+        heads = {k: replace(getattr(self, k), font=font, size=round(getattr(self, k).size * scale * 2) / 2) for k in ("h1", "h2", "h3")}
+        extra = {"cover_font": font, "cover_heading_font": font, "title_font": font} if cover_too else {}
+        return replace(self, body_font=font, body_size=size or self.body_size, table_font=font, **heads, **extra)
+
 
 _TNR = "Times New Roman"
 

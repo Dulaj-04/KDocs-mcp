@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 DEFAULT_UNIVERSITY = "General Sir John Kotelawala Defence University"
@@ -36,6 +36,7 @@ class Profile:
     logo_path: str = ""
     output_dir: str = ""
     image_dir: str = ""  # the student's own image folder (default: Downloads/KDocs Images)
+    document_defaults: dict = field(default_factory=dict)  # page/font/writing settings for new documents
 
     def logo(self) -> Path:
         if self.logo_path and Path(self.logo_path).expanduser().is_file():

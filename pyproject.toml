@@ -1,6 +1,6 @@
 [project]
 name = "kdocs-mcp"
-version = "1.8.0"
+version = "2.0.0"
 description = "MCP server that generates KDU EE lab reports, CA reports and assignments as styled Word documents"
 readme = "README.md"
 authors = [
@@ -22,6 +22,7 @@ dependencies = [
     "pyyaml>=6.0.3",
     "pyspellchecker>=0.9.1",
     "httpx>=0.28.1",
+    "pymupdf>=1.24",
 ]
 
 [project.scripts]

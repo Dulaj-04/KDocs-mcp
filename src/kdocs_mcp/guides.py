@@ -92,7 +92,8 @@ series:
   or from the `references` argument of create_document.
 - The numbered IEEE reference list is generated under `# References`, or appended at the end. Do not
   type the list yourself.
-- Cite the lecture notes, the textbook and the datasheets that the theory comes from.
+- Cite the sources the theory comes from (textbook, datasheets, and the lecture notes only if the
+  student's `citations` setting is `all`; see "Matching the brief").
 
 ## Data tables
 
@@ -290,6 +291,58 @@ AI-style writing, so follow these rules strictly:
   demonstrated robust communication".
 - **British spelling,** as used in Sri Lanka: initialise, analyse, behaviour, colour, centre, modelled.
 - Run `check_document`. It flags AI-style wording, and those flags must be rewritten.
+
+## Matching the brief: page, fonts and citations
+
+- Read the brief's format rules and pass them to create_document (or save them once with
+  set_profile(document_defaults=...)): `page_size="a4"`, `margins_cm=2`, `body_font="Times New Roman"`,
+  `body_size_pt=12`, `line_spacing=1.0`, `toc_depth=1` for a contents page with main headings only.
+  Lists of figures and tables stay off unless the student asks.
+- The student is set as the file's author (File > Info) automatically.
+- Citations follow the student's `citations` setting: `all` (course notes may be cited), `external_only`
+  (no lecture-note citations; only verified outside sources such as the plant's own website, a
+  manufacturer's datasheet or a standard) or `none`. Ask if unsure.
+- `refer_to_figures=false`: the student does not want "as shown in Figure n". Put each figure straight
+  after the paragraph it belongs to and let it speak for itself.
+
+## Stay inside the course
+
+- Use the course's own terms (from the lecture notes), e.g. "power electronic starter" or "V/f control
+  with a PWM inverter" if that is what the lectures call it. `check_course_scope` lists terms the course
+  never uses.
+- A topic the course did not teach gets at most one plain sentence ("identified during the visit as a
+  method not covered in the course"). No calculations or heavy theory for it.
+- Few equations, and only where they prove or check something (slip from a nameplate speed, rated torque,
+  a current check).
+
+## Visit reports: only what was seen (`observed_only`)
+
+- No sub-heading for anything that was not observed. If the brief lists a topic (soft starters, SCADA)
+  that was not seen, write one short general sentence at most ("No soft starter was seen during the visit").
+- Merge sub-sections that say the same thing; keep each point short.
+- Keep a section the brief marks separately (such as Critical Analysis) as its own section.
+- What came from classmates' notes is "was described" or "was recorded", not "was seen".
+
+## Review rounds with the student
+
+- The student reviews the PDF and writes short comments per section. Record them with
+  `add_review_comments` (or `import_review_comments` from their annotated PDF). **Change nothing while
+  they are still reviewing**, even if a comment looks simple. Wait for their go-ahead.
+- Then propose all the changes together with `batch_edit` (first call is a preview), and apply them in
+  one rebuild once they agree. Each rebuild keeps the previous file in "<name> versions/".
+- Structural changes (merging, moving or splitting sections) only after the student confirms; they
+  sometimes change their mind.
+- Ask short questions: yes/no, or a choice of two or three with your recommendation.
+
+## Final layout pass
+
+- Run `layout_check` before export. It reports half-empty pages (and which picture to shrink or which
+  paragraph to move), tables broken across pages and oversized pictures, and saves a contact sheet of all
+  pages. Look at the contact sheet and show it to the student.
+- Image fixes: `edit_image` (rotate sideways photos, crop empty background) or on the image itself
+  `{rotate=90 crop="5,10,5,10" max_height_cm=8 scale=0.8}`. A nameplate or sign needs only 5.5 to 6 cm
+  of width. In a ```profile block use `scale: 0.8` or `max_height_cm` if its photos cause a page gap.
+- Tables of up to 15 rows are kept on one page automatically; longer ones repeat their header row.
 
 ## Write it as something the student did and saw (labs, visits, practicals)
 

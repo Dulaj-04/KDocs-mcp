@@ -126,6 +126,7 @@ def check_document(
     page_limit: int | None = None,
     expected_questions: int | None = None,
     template: str = "",
+    prefs: dict | None = None,
 ) -> dict:
     issues: list[dict] = []
 
@@ -169,6 +170,7 @@ def check_document(
                       r"(?:say|says|said|suggest|suggests|record|records|recorded|mention|mentions|identify|identifies|"
                       r"associate|associates|indicate|indicates|state|states|show|shows|note|notes)\b"
                       r"|\baccording to the (?:notes?|notebook|evidence)\b|\bthe photographed (?:plate|motor|panel|nameplate)\b"
+                      r"|\bphotograph review\b|\b(?:the|our) evidence (?:shows|suggests|indicates)\b"
                       r"|\bphotograph(?:s)? (?:show|shows|confirm|confirms|identif(?:y|ies))\b", text, re.I)
     if meta:
         add("warning", meta[0][:40], f"Writes about the notes/photos instead of what was seen ({len(meta)} place(s), e.g. "
@@ -180,6 +182,26 @@ def check_document(
     if len(hedges) >= 4 and len(hedges) * 1000 / max(total_words, 1) > 2:
         add("warning", "tone", f"Too many disclaimers ({len(hedges)}, e.g. '{hedges[0]}'). A report states what was found; say "
             "once, plainly, what could not be confirmed, and ask the student about the rest.")
+
+    prefs = prefs or {}
+    # Symbols typed as plain text (n_s, P_out) instead of equations
+    raw_vars = sorted(set(re.findall(r"(?<![\w/.:@-])([A-Za-z]{1,3}_\{?[A-Za-z0-9]{1,6}\}?)(?![\w/.-])", text)))
+    raw_vars = [v for v in raw_vars if not re.match(r"(?i)^(?:img|p\d|v\d)", v)]
+    if raw_vars:
+        add("warning", ", ".join(raw_vars[:6]), "Symbols written as plain text (" + ", ".join(raw_vars[:6]) + "). Write them "
+            "as inline equations, e.g. $n_s$, so they show as proper subscripts.")
+    # Units written loosely
+    for pat, fix in ((r"\b\d[\d.,]*\s*k?N\s+m\b", "N·m / kN·m"), (r"\b\d[\d.,]*\s*m3(?:/h|/s)?\b", "m³ (or m³/h)"),
+                     (r"\b\d[\d.,]*\s*m2\b", "m²"), (r"\b\d[\d.,]*\s*(?:degrees?|deg)\s*C\b", "°C")):
+        m = re.search(pat, text)
+        if m:
+            add("warning", m.group(0), f"Unit written as '{m.group(0)}'. Use {fix}.")
+    # The student may not want "as shown in Figure n"
+    if prefs.get("refer_to_figures") is False:
+        refs = re.findall(r"\b(?:as (?:shown|seen|illustrated) in|refer to|see|shown in)\s+(?:Figure|Fig\.)\s*\d+", text, re.I)
+        if refs:
+            add("warning", refs[0], f"'{refs[0]}' ({len(refs)} place(s)): the student asked for figures to stand next to "
+                "their paragraph without 'as shown in Figure n' wording.")
 
     # Internal photo codes (P75, IMG_2041) mean nothing to a reader: show the photo as a figure instead
     codes = re.findall(r"\b(?:photo(?:graph)?s?|plates?|notes?|images?|pictures?)\s+(P\d{1,3})\b|\b(IMG[_-]\d{3,})\b", text, re.I)

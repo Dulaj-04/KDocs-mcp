@@ -34,6 +34,7 @@ from .styles import HeadingStyle, TemplateStyle
 
 # Geometry measured from the master assignment: 0.5 in side margins, border ~32 pt from the page edge.
 PAGE_W, PAGE_H = 8.5, 11.0
+PAGE_SIZES = {"letter": (8.5, 11.0), "a4": (8.27, 11.69)}
 MARGIN_TB, MARGIN_SIDE = 0.7, 0.5
 CONTENT_W = PAGE_W - 2 * MARGIN_SIDE
 FIGURE_W = CONTENT_W * 0.92
@@ -70,6 +71,13 @@ class BuildOptions:
     border_width_pt: float = 0.5  # page border line width; 0 = no border (master: thin 0.5 pt)
     border_style: str = "single"  # single | double | thick-thin | dotted | dashed | none
     body_markdown: str = ""  # to tell whether a figure is referred to in the text
+    page_size: str = "letter"  # letter (the master) | a4
+    margins_cm: float | None = None  # one value for all sides; None = the master's 0.7 in / 0.5 in
+    line_spacing: float | None = None  # None = template default (1.15); 1.0 = single
+    toc_depth: int = 3  # heading levels listed in the contents page
+    cover_fonts: str = "house"  # house (Aptos / Agency FB, as the master) | body (cover uses the body font)
+    metadata: dict = field(default_factory=dict)  # author / title / subject / keywords for File > Info
+    refer_to_figures: bool = True  # False: figures stand beside their paragraph, no "as shown in Figure n"
 
 
 VISUAL_CLASSES = {
@@ -228,10 +236,12 @@ def _profile_spec(text: str) -> dict:
         if isinstance(im, str):
             images.append({"file": im, "caption": ""})
         elif isinstance(im, dict) and im.get("file"):
-            images.append({"file": str(im["file"]), "caption": str(im.get("caption") or "")})
+            images.append({"file": str(im["file"]), "caption": str(im.get("caption") or ""),
+                           "opts": [[k, str(im[k])] for k in ("rotate", "crop", "width", "max_height_cm") if im.get(k) is not None]})
     return {"data": [(str(k), "" if v is None else str(v)) for k, v in data], "images": images[:3],
             "caption": str(raw.get("caption") or ""), "label": str(raw.get("label") or "").removeprefix("fig:"),
-            "layout": str(raw.get("layout") or "auto").lower(), "note": str(raw.get("source") or raw.get("note") or ""), "error": ""}
+            "layout": str(raw.get("layout") or "auto").lower(), "note": str(raw.get("source") or raw.get("note") or ""), "error": "",
+            "scale": _scale(raw.get("scale") or raw.get("photo_scale")), "max_height_cm": raw.get("max_height_cm")}
 
 
 def _no_borders(table) -> None:
@@ -242,6 +252,18 @@ def _no_borders(table) -> None:
         el.set(qn("w:val"), "nil")
         borders.append(el)
     table._tbl.tblPr.append(borders)
+
+
+def _scale(val) -> float:
+    """A size factor such as 0.8 or "80%", held between 0.3 and 1."""
+    if val in (None, ""):
+        return 1.0
+    try:
+        txt = str(val).strip()
+        f = float(txt[:-1]) / 100 if txt.endswith("%") else float(txt)
+    except ValueError:
+        return 1.0
+    return max(0.3, min(f, 1.0))
 
 
 def _is_image_row(meaningful: list) -> bool:
@@ -394,6 +416,15 @@ class ReportBuilder:
         self.figures: list = []
         self._front_placeholder = None
         self._tmp = tempfile.TemporaryDirectory()
+        self.page_w, self.page_h = PAGE_SIZES.get((self.opt.page_size or "letter").lower(), PAGE_SIZES["letter"])
+        if self.opt.margins_cm:
+            self.margin_tb = self.margin_side = self.opt.margins_cm / 2.54
+        else:
+            self.margin_tb, self.margin_side = MARGIN_TB, MARGIN_SIDE
+        self.content_w = self.page_w - 2 * self.margin_side
+        self.figure_w = self.content_w * 0.92
+        self.content_h = self.page_h - 2 * self.margin_tb
+        self.line_spacing = self.opt.line_spacing or 1.15
         self._setup_page()
         self._setup_styles()
         self._setup_math()
@@ -403,9 +434,9 @@ class ReportBuilder:
     def _setup_page(self) -> None:
         sec = self.doc.sections[0]
         sec.orientation = WD_ORIENT.PORTRAIT
-        sec.page_width, sec.page_height = Inches(PAGE_W), Inches(PAGE_H)
-        sec.top_margin = sec.bottom_margin = Inches(MARGIN_TB)
-        sec.left_margin = sec.right_margin = Inches(MARGIN_SIDE)
+        sec.page_width, sec.page_height = Inches(self.page_w), Inches(self.page_h)
+        sec.top_margin = sec.bottom_margin = Inches(self.margin_tb)
+        sec.left_margin = sec.right_margin = Inches(self.margin_side)
         sec.header_distance = sec.footer_distance = Inches(0.5)
         _page_borders(sec._sectPr, self.opt.border_width_pt, self.opt.border_style)
 
@@ -416,7 +447,7 @@ class ReportBuilder:
         normal.font.size = Pt(self.s.body_size)
         _set_fonts(normal.element, self.s.body_font)
         pf = normal.paragraph_format
-        pf.space_before, pf.space_after, pf.line_spacing = Pt(0), Pt(self.s.para_after), 1.15
+        pf.space_before, pf.space_after, pf.line_spacing = Pt(0), Pt(self.s.para_after), self.line_spacing
 
         for level, hs in ((1, self.s.h1), (2, self.s.h2), (3, self.s.h3)):
             st = styles[f"Heading {level}"]
@@ -466,7 +497,7 @@ class ReportBuilder:
         pf.alignment = _ALIGN[hs.align]
         pf.space_before, pf.space_after = Pt(hs.space_before), Pt(hs.space_after)
         pf.keep_with_next = True
-        pf.line_spacing = 1.15
+        pf.line_spacing = self.line_spacing
 
     # ---- cover page
 
@@ -561,8 +592,8 @@ class ReportBuilder:
             tabs = fp.paragraph_format.tab_stops
             for default in (3.25, 6.5):  # the Footer style's own tab stops would win otherwise
                 tabs.add_tab_stop(Inches(default), WD_TAB_ALIGNMENT.CLEAR)
-            tabs.add_tab_stop(Inches(CONTENT_W / 2), WD_TAB_ALIGNMENT.CENTER)
-            tabs.add_tab_stop(Inches(CONTENT_W), WD_TAB_ALIGNMENT.RIGHT)
+            tabs.add_tab_stop(Inches(self.content_w / 2), WD_TAB_ALIGNMENT.CENTER)
+            tabs.add_tab_stop(Inches(self.content_w), WD_TAB_ALIGNMENT.RIGHT)
             if self.opt.footer_text:
                 fp.add_run(self.opt.footer_text).font.size = Pt(size)
             fp.add_run("\t")
@@ -754,7 +785,8 @@ class ReportBuilder:
                 name = para.style.name if para.style is not None else ""
                 if name.startswith("Heading ") and para.text.strip():
                     entries.append((int(name.split()[-1]), para.text.strip()))
-            parts.append(("Table of Contents", 'TOC \\o "1-3" \\h \\z \\u', entries))
+            depth = max(1, min(int(self.opt.toc_depth or 3), 3))
+            parts.append(("Table of Contents", f'TOC \\o "1-{depth}" \\h \\z \\u', [e for e in entries if e[0] <= depth]))
         if self.opt.list_of_figures:
             parts.append(("List of Figures", 'TOC \\h \\z \\c "Figure"', [(1, c) for c in self._captions["Figure"]]))
         if self.opt.list_of_tables:
@@ -933,7 +965,7 @@ class ReportBuilder:
         table = container.add_table(rows=1, cols=3)
         table.alignment = WD_TABLE_ALIGNMENT.CENTER
         table.autofit = False
-        widths = (CONTENT_W * 0.12, CONTENT_W * 0.76, CONTENT_W * 0.12)
+        widths = (self.content_w * 0.12, self.content_w * 0.76, self.content_w * 0.12)
         _set_col_widths(table, widths)
         for cell in table.rows[0].cells:
             cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
@@ -1211,6 +1243,55 @@ class ReportBuilder:
         except Exception:
             return path
 
+    def _adjust_image(self, path: Path, kvs) -> Path:
+        """{rotate=90} turns a sideways phone photo upright (90, 180 or 270 clockwise); {crop="10,5,10,20"}
+        trims left,top,right,bottom percentages (e.g. empty background around a nameplate). The original file
+        is never changed: a working copy is used."""
+        attrs = dict(kvs)
+        rot = str(attrs.get("rotate", "")).strip()
+        crop = str(attrs.get("crop", "")).strip().strip('"')
+        if not rot and not crop:
+            return path
+        try:
+            with PILImage.open(path) as im:
+                im.load()
+                out_im = im
+                if rot in ("90", "180", "270"):
+                    out_im = out_im.rotate(-int(rot), expand=True)  # PIL turns anticlockwise
+                elif rot:
+                    self.warnings.append(f"{path.name}: rotate must be 90, 180 or 270 (got {rot}).")
+                if crop:
+                    parts = [float(x) for x in re.split(r"[,\s]+", crop) if x]
+                    if len(parts) != 4 or any(p_ < 0 or p_ >= 50 for p_ in parts):
+                        self.warnings.append(f"{path.name}: crop needs four percentages (left,top,right,bottom), each 0-49.")
+                    else:
+                        w, h = out_im.size
+                        l_, t_, r_, b_ = parts
+                        out_im = out_im.crop((int(w * l_ / 100), int(h * t_ / 100), int(w * (1 - r_ / 100)), int(h * (1 - b_ / 100))))
+                out = Path(self._tmp.name) / f"adj{len(list(Path(self._tmp.name).iterdir()))}_{path.stem}{path.suffix.lower()}"
+                (out_im.convert("RGB") if out.suffix in (".jpg", ".jpeg") else out_im).save(out)
+                return out
+        except Exception as exc:
+            self.warnings.append(f"{path.name}: could not rotate/crop ({exc}).")
+            return path
+
+    def _fit_height(self, path: Path, width, kvs):
+        """Apply {max_height_cm=8}: the width is reduced until the picture is no taller than that."""
+        attrs = dict(kvs)
+        cap = attrs.get("max_height_cm") or attrs.get("max_height")
+        if not cap:
+            return width
+        try:
+            cap_in = float(str(cap).replace("cm", "")) / 2.54
+        except ValueError:
+            return width
+        with PILImage.open(path) as im:
+            w_px, h_px = im.size
+        w_in = width.inches if hasattr(width, "inches") else float(width)
+        if w_in * h_px / w_px > cap_in:
+            return Inches(cap_in * w_px / h_px)
+        return width
+
     def _img_width(self, path: Path, kvs, inline: bool = False, smart: bool = False):
         attrs = dict(kvs)
         width = attrs.get("width")
@@ -1229,26 +1310,26 @@ class ReportBuilder:
                         share = val / 100
                     else:
                         inches = {"in": val, "cm": val / 2.54, "mm": val / 25.4, "px": val / 96}[unit]
-                        return Inches(self._limit_height(path, min(inches, CONTENT_W), width, smart))
+                        return Inches(self._limit_height(path, min(inches, self.content_w), width, smart))
         with PILImage.open(path) as im:
             w_px, h_px = im.size
             dpi = im.info.get("dpi", (96, 96))[0] or 96
         if smart:
             from .images import fit_size
 
-            w_in, notes = fit_size(w_px, h_px, path.suffix, FIGURE_W, share)
+            w_in, notes = fit_size(w_px, h_px, path.suffix, self.figure_w, share)
             for n in notes:
                 self.warnings.append(f"{path.name}: {n}")
             return Inches(w_in)
         if share is not None:
-            return Inches(min(FIGURE_W * share, CONTENT_W))
+            return Inches(min(self.figure_w * share, self.content_w))
         w_in, h_in = w_px / dpi, h_px / dpi
         if inline:
             return Inches(min(w_in, 1.5))
-        scale = min(1.0, FIGURE_W / w_in, MAX_IMG_H / h_in)
+        scale = min(1.0, self.figure_w / w_in, MAX_IMG_H / h_in)
         # Small screenshots look lost on the page; bring tiny images up to at least half width.
-        if w_in * scale < FIGURE_W * 0.5:
-            scale = min(FIGURE_W * 0.5 / w_in, MAX_IMG_H / h_in)
+        if w_in * scale < self.figure_w * 0.5:
+            scale = min(self.figure_w * 0.5 / w_in, MAX_IMG_H / h_in)
         return Inches(w_in * scale)
 
     def _limit_height(self, path: Path, width_in: float, asked, smart: bool) -> float:
@@ -1285,15 +1366,17 @@ class ReportBuilder:
             r.italic = True
             r.font.color.rgb = RGBColor(0xC0, 0, 0)
             return
-        prev = container.paragraphs[-1] if container.paragraphs else None
-        if prev is not None and 0 < len(prev.text) < 400 and not prev.style.name.startswith("Heading"):
-            prev.paragraph_format.keep_with_next = True  # the sentence that introduces an image stays with it
+        path = self._adjust_image(path, attr[2])
+        # Keep-with-next stays on image -> caption only. Tying the text before an image to it drags the text
+        # to the next page whenever the image does not fit, and leaves a half-empty page behind.
         p = container.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.space_before = Pt(6)
         p.paragraph_format.space_after = Pt(6)
         p.paragraph_format.keep_with_next = number is not None
-        p.add_run().add_picture(str(path), width=self._img_width(path, attr[2], smart=True))
+        width = self._img_width(path, attr[2], smart=True)
+        width = Inches(width.inches * _scale(dict(attr[2]).get("scale")))
+        p.add_run().add_picture(str(path), width=self._fit_height(path, width, attr[2]))
         if number is not None:
             self._caption(container, "Figure", number, attr[0], caption)
         elif _plain_text(caption).strip():
@@ -1320,7 +1403,7 @@ class ReportBuilder:
         cols = min(n, self.ROW_MAX_COLS) if n <= 4 and n != 4 else (2 if n == 4 else self.ROW_MAX_COLS)
         grid = [images[i : i + cols] for i in range(0, n, cols)]
         gap = 0.15
-        col_w = (CONTENT_W - gap * (cols - 1)) / cols
+        col_w = (self.content_w - gap * (cols - 1)) / cols
         usable = col_w - 0.22  # Word keeps 0.08" of padding inside each cell; a wider picture gets clipped
         table = container.add_table(rows=len(grid), cols=cols)
         table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -1328,14 +1411,24 @@ class ReportBuilder:
         first = images[0]["c"]
         overall = dict(first[0][2]).get("caption", "")
         for r, line in enumerate(grid):
-            resolved = [(self._resolve(img["c"][2][0]), img) for img in line]
+            resolved = []
+            for img in line:
+                rp = self._resolve(img["c"][2][0])
+                resolved.append((self._adjust_image(rp, img["c"][0][2]) if rp else None, img))
+            row_scale = _scale(dict(first[0][2]).get("scale"))
             heights = []
             for path, img in resolved:
                 if path:
                     with PILImage.open(path) as im:
                         w_px, h_px = im.size
                     heights.append(min(usable * h_px / w_px, self.ROW_MAX_H))
-            common = min(heights) if heights else 0
+            common = (min(heights) if heights else 0) * row_scale
+            cap = dict(first[0][2]).get("max_height_cm")
+            if cap:
+                try:
+                    common = min(common, float(str(cap).replace("cm", "")) / 2.54)
+                except ValueError:
+                    pass
             for c, (path, img) in enumerate(resolved):
                 cell = table.cell(r, c)
                 cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.BOTTOM
@@ -1408,7 +1501,11 @@ class ReportBuilder:
             alt = im["caption"]
             if len(spec["images"]) > 1 and layout == "below":
                 alt = f"({chr(97 + idx)}) {alt}".strip()
-            kvs = [["caption", spec["caption"]]] if idx == 0 and spec["caption"] else []
+            kvs = ([["caption", spec["caption"]]] if idx == 0 and spec["caption"] else []) + list(im.get("opts", []))
+            if idx == 0 and spec["scale"] != 1.0:
+                kvs.append(["scale", str(spec["scale"])])
+            if idx == 0 and spec["max_height_cm"]:
+                kvs.append(["max_height_cm", str(spec["max_height_cm"])])
             words = [w for w in alt.split(" ") if w]
             inl = []
             for k, w in enumerate(words):
@@ -1423,7 +1520,7 @@ class ReportBuilder:
 
             table = container.add_table(rows=1, cols=2)
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
-            left_w, right_w = CONTENT_W * 0.55, CONTENT_W * 0.45
+            left_w, right_w = self.content_w * 0.55, self.content_w * 0.45
             _set_col_widths(table, [left_w, right_w])
             left, right = table.cell(0, 0), table.cell(0, 1)
             left.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
@@ -1436,6 +1533,7 @@ class ReportBuilder:
             first = True
             for n in nodes:
                 path = self._resolve(n["c"][2][0])
+                path = self._adjust_image(path, n["c"][0][2]) if path else None
                 p = right.paragraphs[0] if first else right.add_paragraph()
                 first = False
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -1446,7 +1544,9 @@ class ReportBuilder:
                 with PILImage.open(path) as im_:
                     w_px, h_px = im_.size
                 w_in, notes = fit_size(w_px, h_px, path.suffix, usable)
-                w_in = min(w_in, usable, 3.6 * w_px / h_px / max(len(nodes), 1))
+                w_in = min(w_in, usable, 3.6 * w_px / h_px / max(len(nodes), 1)) * spec["scale"]
+                if spec["max_height_cm"]:
+                    w_in = self._fit_height(path, Inches(w_in), [["max_height_cm", spec["max_height_cm"]]]).inches
                 for note in notes:
                     self.warnings.append(f"{path.name}: {note}")
                 p.add_run().add_picture(str(path), width=Inches(w_in))
@@ -1553,7 +1653,7 @@ class ReportBuilder:
 
         key = attr[0] or f"figure-{self._visual_n}"
         dg = digest(kind, text, kv)
-        referenced = bool(attr[0]) and f"@{attr[0]}" in self.opt.body_markdown
+        referenced = (bool(attr[0]) and f"@{attr[0]}" in self.opt.body_markdown) or not self.opt.refer_to_figures
         rec = FigureRecord(
             key=key, number=number, kind=kind, caption=kv.get("caption", ""), png=str(out), digest=dg,
             display_width_in=round(width_in, 2), approved=self.opt.approvals.get(key) == dg,
@@ -1615,12 +1715,27 @@ class ReportBuilder:
                 col += colspan
 
         _set_col_widths(table, widths)
+        self._keep_table_whole(table, len(rows))
 
         spacer = container.add_paragraph()
         spacer.paragraph_format.space_after = Pt(4)
 
+    KEEP_WHOLE_ROWS = 15  # tables up to this many rows are kept on one page
+
+    def _keep_table_whole(self, table, n_rows: int) -> None:
+        """No row is split across pages. A small table stays on one page (every row keeps with the next); a
+        long one may break between rows, and its header row repeats on the next page."""
+        for i, row in enumerate(table.rows):
+            trpr = row._tr.get_or_add_trPr()
+            if trpr.find(qn("w:cantSplit")) is None:
+                trpr.insert(0, OxmlElement("w:cantSplit"))
+            if n_rows <= self.KEEP_WHOLE_ROWS and i < n_rows - 1:
+                for cell in row.cells:
+                    for para in cell.paragraphs:
+                        para.paragraph_format.keep_with_next = True
+
     def _column_widths(self, colspecs, rows, ncols) -> list[float]:
-        total_w = CONTENT_W * 0.97
+        total_w = self.content_w * 0.97
         given = [spec[1].get("c") if spec[1]["t"] == "ColWidth" else None for spec in colspecs]
         # Pandoc reports equal widths for long pipe tables (from the |---|---| row); that is not a real choice.
         if all(given) and max(given) - min(given) > 1e-6:
@@ -1706,8 +1821,27 @@ class ReportBuilder:
 
     # ---- output
 
+    def _set_metadata(self) -> None:
+        """File > Info shows the student as author, not the tool or the machine."""
+        import datetime as _dt
+
+        cp = self.doc.core_properties
+        meta = self.opt.metadata or {}
+        author = meta.get("author") or self.profile.name or ""
+        cp.author = author
+        cp.last_modified_by = author
+        cp.title = meta.get("title", "")
+        cp.subject = meta.get("subject", "")
+        cp.keywords = meta.get("keywords", "")
+        cp.comments = ""
+        cp.category = ""
+        cp.revision = 1
+        now = _dt.datetime.now().replace(microsecond=0)
+        cp.created = cp.modified = now
+
     def save(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
+        self._set_metadata()
         _normalise_order(self.doc.element)
         for st in self.doc.styles.element:
             _normalise_order(st)

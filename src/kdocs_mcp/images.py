@@ -62,6 +62,12 @@ def info(path: Path) -> dict:
         out.update(width_px=w, height_px=h, shape="landscape" if w > h * 1.15 else "portrait" if h > w * 1.15 else "square")
         if min(w, h) < 400:
             out["note"] = "small image: may look blurry if enlarged"
+        try:
+            with PILImage.open(path) as im2:
+                if im2.getexif().get(0x0112, 1) not in (1, None):
+                    out["orientation"] = "has a rotation flag: it is turned upright automatically"
+        except Exception:
+            pass
     except Exception:
         out["note"] = "could not read this image"
     return out
@@ -323,6 +329,9 @@ MIN_DPI = 110  # below this a picture looks soft when printed
 MAX_H_LANDSCAPE = 5.0  # inches; keeps an image from taking over a page
 MAX_H_PORTRAIT = 4.6
 MAX_H_SQUARE = 4.2
+PHOTO_MAX_H_PORTRAIT = 3.15  # 8 cm
+PHOTO_MAX_H_SQUARE = 3.35
+PHOTO_MAX_H_LANDSCAPE = 3.6
 SIZE_WORDS = {"small": 0.35, "medium": 0.6, "large": 0.8, "full": 1.0}  # share of the figure width
 
 
@@ -340,6 +349,8 @@ def fit_size(w_px: int, h_px: int, ext: str, max_w: float, share: float | None =
     aspect = w_px / h_px
     photo = ext.lower() in (".jpg", ".jpeg", ".tif", ".tiff")
     max_h = MAX_H_PORTRAIT if aspect < 0.95 else MAX_H_SQUARE if aspect < 1.2 else MAX_H_LANDSCAPE
+    if photo:  # a photo needs less room than a screenshot: about 8 cm tall for a portrait one
+        max_h = PHOTO_MAX_H_PORTRAIT if aspect < 0.95 else PHOTO_MAX_H_SQUARE if aspect < 1.2 else PHOTO_MAX_H_LANDSCAPE
     if share is not None:
         width = max_w * share
     elif photo:
@@ -377,3 +388,37 @@ def sizing_for(path: Path, max_w: float = 6.7) -> dict:
         return {}
     width, notes = fit_size(w, h, path.suffix, max_w)
     return {"shown_width_in": width, "shown_height_in": round(width * h / w, 2), "sizing_notes": notes}
+
+
+# --------------------------------------------------------------------------- fixing photos (non-destructive)
+
+
+def edit(path: str, rotate: int = 0, crop: list[float] | None = None, max_px: int = 0, save_as: str = "") -> dict:
+    """Turn a sideways photo upright, crop away empty background and/or shrink a huge file. The result is a
+    NEW file in the same library folder; the original is kept. Its description is copied across."""
+    src = find(path)
+    if src is None:
+        return {"error": f"No such image in the library: {path}"}
+    if rotate not in (0, 90, 180, 270):
+        return {"error": "rotate must be 0, 90, 180 or 270 (clockwise)."}
+    with PILImage.open(src) as im:
+        from PIL import ImageOps
+
+        out = ImageOps.exif_transpose(im)
+        if rotate:
+            out = out.rotate(-rotate, expand=True)
+        if crop:
+            if len(crop) != 4 or any(c < 0 or c >= 50 for c in crop):
+                return {"error": "crop needs four percentages: left, top, right, bottom (each 0-49)."}
+            w, h = out.size
+            out = out.crop((int(w * crop[0] / 100), int(h * crop[1] / 100), int(w * (1 - crop[2] / 100)), int(h * (1 - crop[3] / 100))))
+        if max_px and max(out.size) > max_px:
+            out.thumbnail((max_px, max_px))
+        stem = slug(save_as) if save_as else f"{src.stem}-edited"
+        target = _unique(src.parent, stem, src.suffix.lower())
+        (out.convert("RGB") if target.suffix in (".jpg", ".jpeg") else out).save(target, quality=90)
+    index = load_index()
+    if _key(src) in index:
+        index[_key(target)] = dict(index[_key(src)])
+        _save_index(index)
+    return {"original": str(src), "path": str(target), **info(target), **sizing_for(target)}

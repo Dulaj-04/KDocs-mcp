@@ -140,10 +140,26 @@ def _compact(d: dict) -> dict:
 _SUFFIX = re.compile(r"^(?:Jr\.?|Sr\.?|II|III|IV|V)$")
 
 
+_ORG_WORDS = re.compile(
+    r"\b(?:ltd|limited|inc|plc|llc|gmbh|corp|corporation|company|co|group|department|dept|ministry|university|"
+    r"institute|institution|college|school|agency|authority|board|council|commission|association|society|"
+    r"organi[sz]ation|foundation|committee|laboratory|laboratories|centre|center|electric|electrical|energy|"
+    r"power|systems|technologies|technology|industries|international|national|government|bureau|office|"
+    r"iec|iso|ieee|iet|abb|siemens|schneider|megger|teco|weg|nasa|who|ceb|pucsl)\b", re.I)
+
+
+def _is_org(name: str) -> bool:
+    """Organisations are written in full, never as initials ('U.S. Department of Energy', 'Schneider Electric')."""
+    n = name.strip()
+    return (n.startswith("{") and n.endswith("}")) or bool(_ORG_WORDS.search(n)) or (n.isupper() and len(n) > 1)
+
+
 def _initials(name: str) -> str:
     name = name.strip()
     if not name:
         return ""
+    if _is_org(name):
+        return name.strip("{}")
     suffix = ""
     if "," in name:
         parts = [p.strip() for p in name.split(",")]
@@ -203,6 +219,11 @@ def _accessed(e: dict) -> str:
         return f" (accessed {a})"
 
 
+def _quoted(title: str) -> str:
+    """IEEE puts the comma inside the quotes, but a title ending in ? or ! keeps its own mark."""
+    return f'"{title}"' if title.endswith(("?", "!")) else f'"{title},"'
+
+
 def format_ieee(e: dict) -> list[Segment]:
     kind = (e.get("type") or "article").lower()
     who = format_authors(e.get("authors") or []) or e.get("organization", "")
@@ -229,14 +250,14 @@ def format_ieee(e: dict) -> list[Segment]:
         place = ", ".join(x for x in (e.get("address"), e.get("publisher")) if x)
         add(". " + (f"{e['address']}: {e['publisher']}" if e.get("address") and e.get("publisher") else place) + (f", {date}." if date else "."))
     elif kind in ("chapter", "inproceedings"):
-        add(f'{lead}"{title}," in ')
+        add(f"{lead}{_quoted(title)} in ")
         add(e.get("booktitle") or "Proceedings", True)
         tail = [x for x in (e.get("address"), e.get("publisher"), date) if x]
         if e.get("pages"):
             tail.append(f"pp. {e['pages']}")
         add(", " + ", ".join(tail) + "." if tail else ".")
     elif kind == "article":
-        add(f'{lead}"{title}," ')
+        add(f"{lead}{_quoted(title)} ")
         add(e.get("journal", ""), True)
         tail = []
         if e.get("volume"):
@@ -250,13 +271,13 @@ def format_ieee(e: dict) -> list[Segment]:
         add((", " + ", ".join(tail)) if tail else "")
         add(".")
     elif kind in ("preprint", "arxiv"):
-        add(f'{lead}"{title}," ')
+        add(f"{lead}{_quoted(title)} ")
         ident = e.get("eprint") or e.get("number") or ""
         archive = e.get("publisher") or ("arXiv" if "arxiv" in str(ident).lower() or kind == "arxiv" else "")
         where = f"{archive} preprint {ident}".replace("preprint arXiv:", "preprint arXiv:").strip() if (archive or ident) else "Preprint"
         add(where + (f", {date}." if date else "."))
     elif kind in ("web", "online", "lecture", "datasheet", "manual", "report", "thesis", "standard"):
-        add(f'{lead}"{title},"')
+        add(f"{lead}{_quoted(title)}")
         descr = {
             "datasheet": " Datasheet",
             "manual": " User manual",
@@ -276,12 +297,22 @@ def format_ieee(e: dict) -> list[Segment]:
             add(f" {date}.")
         else:
             last = out[-1][0]
-            last = last[:-2] + '."' if last.endswith(',"') else last.rstrip(",") + "."
+            if last.endswith(',"'):
+                last = last[:-2] + '."'
+            elif not last.endswith(('?"', '!"')):
+                last = last.rstrip(",")
+                last = last if last.endswith(".") else last + "."
             out[-1] = (last, out[-1][1])
         if e.get("url"):
             add(f" [Online]. Available: {e['url']}{_accessed(e)}")
     else:
-        add(f'{lead}"{title}," {date}.')
+        how = e.get("howpublished") or e.get("note") or ""
+        tail = ", ".join(x for x in (how, date) if x)
+        q = _quoted(title)
+        if tail:
+            add(f"{lead}{q} {tail}.")
+        else:
+            add(lead + (q[:-2] + '."' if q.endswith(',"') else q))
     if e.get("doi"):
         txt = out[-1][0].rstrip()
         if not txt.endswith("."):

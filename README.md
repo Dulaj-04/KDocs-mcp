@@ -13,11 +13,12 @@ step by step, and this server lays everything out in the department's house styl
 <sub>Sample output for a placeholder student, built from <a href="examples/full_assignment.md"><code>examples/full_assignment.md</code></a>
 and rendered with LibreOffice. In Word, the cover uses Aptos and Agency FB.</sub>
 
-> **What's new:** the AI now picks which of your images to use, sizes them so they stay readable without
-> breaking the layout, places each one where it fits and adds a line of text under it
-> ([images ↓](#3-lab-reports-with-your-own-screenshots-photos-and-code)). Since 1.1 it can also edit a
-> document that is open in Word ([live editing ↓](#8-change-part-of-a-document)).
-> [Changelog](CHANGELOG.md)
+> **What's new in 2.0:** lessons from building a full 14-page visit report end to end. It now follows the
+> brief's page setup (A4, 2 cm margins, Times New Roman 12 pt, single spacing, contents with main headings
+> only) with no clean-up script. It keeps your previous versions, holds your review comments until you say
+> go and then applies them all in one rebuild, and checks the real page layout with a contact sheet of every
+> page. It also stays inside your course's terms, and it fixes sideways or oversized photos.
+> [What changed ↓](#built-from-a-real-report) · [Changelog](CHANGELOG.md)
 
 **Contents:** [Features](#features) · [How it works](#how-it-works) · [Gallery](#gallery) ·
 [Getting started](#getting-started-windows) · [How to use it](#how-to-use-it) · [Tools](#tools) ·
@@ -43,7 +44,11 @@ and rendered with LibreOffice. In Word, the cover uses Aptos and Agency FB.</sub
 | 🔍 **Pre-submission check** | Spelling (British is fine), "5V"-style units, placeholders, empty sections, missing questions, page/word limits, **AI-sounding wording**, and similarity with your lecture notes. |
 | 🏷️ **Equipment profiles** | For reports about specific equipment: each item gets a sub-section with its data as points and its own photos right there, then the discussion. Optional, not forced on every report. |
 | 🖼️ **Smart image use** | Works from your own image folder in Downloads. It decides which images are worth including, where each belongs, how large it should be, and adds a line of text under it. Side by side at matching heights when they belong together. |
-| 🗂️ **Plain Word tables** | Black grid and a bold header, without the coloured "AI look" (a shaded style is optional). |
+| 🗂️ **Plain Word tables** | Black grid and a bold header, without the coloured "AI look" (a shaded style is optional). Small tables are kept on one page; long ones repeat their header row. |
+| 📐 **Follows the brief's format** | A4 or Letter, margins in cm, body font and size, single spacing, contents depth, citation rules. Set them per document or once for every document. You're set as the file's author. |
+| 🔁 **Review rounds** | Comments on the PDF or in chat are held until you say go, then applied together in one rebuild. Every rebuild keeps the previous file as v1, v2… |
+| 📄 **Real layout check** | Renders the pages and finds half-empty pages, split tables and oversized pictures (and says what to shrink or move), with a contact sheet of every page. |
+| 🎓 **Stays in the course** | Flags terms your lecture notes never use and suggests the course's own wording. Untaught topics get one plain sentence, not a section. |
 
 ## How it works
 
@@ -260,6 +265,11 @@ These go on every cover page. You can also change the save folder:
 
 > Save my documents to D:\Uni\Semester 3.
 
+If your department always asks for the same format, save it once as your default:
+
+> For every document use A4, 2 cm margins, Times New Roman 12, single spacing, contents with main
+> headings only, and don't cite lecture notes.
+
 ### 2. Start an assignment, and answer the checklist and questions
 
 > Here is my brief: C:\Users\User\Downloads\ET2013_Assignment.pdf. Use lecture 5.
@@ -472,14 +482,59 @@ Changes to the whole document (cover details, border, page numbers) need the fil
 | Cover, border, page numbers | Close the file first | Rebuilt |
 | Export PDF | From the open window | Word in the background (or LibreOffice) |
 
-### 9. Check it, then get the PDF
+### 9. Review rounds: comment, hold, then apply everything at once
+
+<table>
+<tr>
+<td width="36%"><img src="docs/images/review-round.png" alt="Review round: comments are held until you say go, then applied in one rebuild"></td>
+<td>
+
+Read the PDF and comment section by section, in the chat or as notes on the PDF itself:
+
+> Introduction: add the commissioning dates. Control: too many equations, make it short. Section 5
+> could include an image. Don't change anything yet, I'll tell you when.
+
+- **Held until you say go.** Comments are recorded against their sections, and nothing changes while you
+  are still reviewing, even if a comment looks simple.
+- **Notes on the PDF count too.** Sticky notes and highlights you add in a PDF reader are read and matched
+  to the section they sit in.
+- **One rebuild.** When you say go, all the changes are shown together as a preview. Once you agree they
+  are applied in a single rebuild, and it tells you which comments are still open.
+- **Nothing is lost.** Every rebuild keeps the previous file in a `<name> versions` folder as `_v1`,
+  `_v2`… so you can compare.
+- **Big changes wait for a yes.** Merging, moving or splitting sections only happens after you confirm.
+
+</td>
+</tr>
+</table>
+
+### 10. Check it, then get the PDF
 
 > Check my assignment. The limit is 6 pages and 1500 words. Compare it with the lecture notes too.
 
-> Export it as a PDF.
+> Check the layout and show me all the pages.
+
+> Export it as a PDF named INTAKE42_EE2263_ENG_D_25_0000.
+
+**The layout check** turns the document into a PDF (from a copy, so your open file isn't touched) and
+looks at the real pages. It reports:
+- pages that end with a big blank area, and what to do about it ("shrink the picture at the top of page 6
+  to about 80%, or move a paragraph before it");
+- tables broken across pages;
+- pictures taking more than half a page;
+- how many pages each main section takes.
+
+It also saves a **contact sheet**, every page side by side in one picture, for a final look:
+
+<p align="center"><img src="docs/images/contact-sheet.png" width="760" alt="Contact sheet: every page of a report side by side"></p>
 
 With Microsoft Word installed, Word refreshes the figure numbers, cross-references and contents
-before the PDF is made.
+before the PDF is made. If Word had the file open while a newer build was saved separately as
+`(new)`, the export stops instead of quietly exporting the old version.
+
+**The check also catches** symbols typed as text (`n_s` instead of $n_s$), loose units (`kN m`,
+`m3/h`, `degrees C`), "the notes say…" wording, photo codes, lecture-note citations when you asked for
+outside sources only, and "as shown in Figure n" when you asked for figures to stand on their own.
 
 ### Options you can ask for
 
@@ -492,6 +547,14 @@ before the PDF is made.
 | "number all the equations" | (1), (2), … on the right |
 | "caption every figure" | "Figure n: …" under every picture |
 | "use coloured tables" | Navy header with shaded rows |
+| "A4, 2 cm margins, Times New Roman 12, single spacing" | Exactly that, with headings and tables in the same font. Say "for every document" to keep it as your default |
+| "contents with main headings only" | Contents page listing level-1 headings |
+| "don't cite the lecture notes" / "no citations" | Only outside sources (plant website, datasheets, standards), or none at all; the check enforces it |
+| "don't write 'as shown in Figure n'" | Figures sit next to their paragraph and speak for themselves |
+| "only what we saw" | Visit reports: no section for anything not observed, just one plain sentence where the brief needs it |
+| "turn the nameplate photo upright and crop it" | Rotated and cropped copy, original kept; or `{rotate=90 crop="5,10,5,10"}` on the image |
+| "make the photos smaller" | `max_height_cm=8`, `scale=0.8`, or `width=6cm`; portrait photos are about 8 cm tall by default |
+| "don't keep old versions" | Rebuilds overwrite the file instead of keeping `_v1`, `_v2`… |
 
 ### How lab and visit reports are written
 
@@ -516,6 +579,26 @@ Honesty still comes first. "Was observed" is used only for what you actually saw
 someone told you is written as "the engineers explained", and the AI's own reasoning as "this suggests".
 If the AI can't tell which a note is, it asks you. The pre-submission check flags note-talk ("the notes
 say…") and paragraphs full of disclaimers.
+
+### Built from a real report
+
+The 2.0 features came from producing a complete 14-page industrial visit report (seven sections,
+about 80 site photos, two review rounds) and writing down everything that had to be fixed by hand.
+
+| What went wrong | What KDocs does now |
+|---|---|
+| The brief wanted A4, 2 cm margins, Times New Roman 12 pt and single spacing; a clean-up script had to run after every build | Page size, margins, font, size, spacing and contents depth are settings (per document or saved as your defaults) |
+| File > Info showed the tool as the author | You are the author and last editor; revision count reset, no stray comments |
+| Each round needed a new file name by hand to keep history | Every rebuild keeps the previous version automatically |
+| Exporting while Word had an older copy open silently reverted changes | Export refuses when a newer build exists, and works from the open window otherwise |
+| Text before an image was dragged to the next page, leaving half-empty pages | Only image→caption are kept together; a layout check finds remaining gaps and suggests the fix |
+| Tables split across pages | Rows never split; small tables stay on one page; long ones repeat the header |
+| Phone photos of nameplates were sideways and mostly background; portraits took half a page | Rotate and crop (non-destructive), height caps, scale; portraits default to about 8 cm tall |
+| Equipment-profile photos caused page gaps | Profile photos take `scale` and `max_height_cm` |
+| Review comments arrived one by one, and changes had to wait for "go" | Comments are held, then applied in one batch after a preview |
+| Lecture notes were cited when only outside sources were wanted | A citation setting, enforced by the check |
+| Wording outside the syllabus ("VFD", "soft starter") | Course-scope check against your lecture PDFs, with the course's own terms |
+| Organisation names in references became initials ("U. D. o. Energy") | Organisations are kept whole; IEEE punctuation fixed |
 
 ### Tips for a good result
 
@@ -551,8 +634,13 @@ The AI calls these for you. The list shows what the server can do.
 | References | `lookup_reference`, `add_reference`, `list_references`, `remove_reference` | IEEE reference library, filled by DOI, ISBN or URL |
 | Editing | `get_document_source`, `update_section`, `insert_section`, `delete_section`, `replace_text`, `update_document_settings` | Change parts of a document without regenerating it |
 | | `open_in_word` | Open the document in Word (Windows) so later changes are applied live, keeping your hand edits |
+| | `add_review_comments`, `import_review_comments`, `review_comments` | Hold your review comments (typed, or read from notes on the PDF) until you say go |
+| | `batch_edit` | Preview, then apply many changes in one rebuild |
+| Images | `edit_image` | Rotate, crop or shrink a photo into a new file (original kept) |
 | Checking | `check_document`, `check_similarity` | Pre-submission check, and comparison with your sources |
-| Output | `export_pdf` | PDF, with Word refreshing all fields first |
+| | `check_course_scope` | Terms the course material never uses, with the course's own wording |
+| | `layout_check` | Real page layout: gaps, split tables, oversized pictures, pages per section, contact sheet |
+| Output | `export_pdf` | PDF with the file name the brief asks for, with Word refreshing all fields first |
 
 ## FAQ
 

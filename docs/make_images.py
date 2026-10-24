@@ -292,15 +292,18 @@ def tables_and_borders() -> None:
     save(row(thumbs), "page-borders.png")
 
 
+SAMPLE_REFS = [
+    {"key": "razavi1995", "type": "book", "authors": ["Behzad Razavi"], "title": "Principles of Data Conversion System Design",
+     "publisher": "IEEE Press", "address": "New York, NY, USA", "year": 1995},
+    {"key": "sedra2015", "type": "book", "authors": ["Adel S. Sedra", "Kenneth C. Smith"], "title": "Microelectronic Circuits",
+     "edition": 7, "publisher": "Oxford Univ. Press", "address": "New York, NY, USA", "year": 2015},
+    {"key": "kester2005", "type": "book", "authors": ["Walt Kester"], "title": "The Data Conversion Handbook",
+     "publisher": "Newnes", "address": "Burlington, MA, USA", "year": 2005},
+]
+
+
 def sample_pages() -> None:
-    refs = [
-        {"key": "razavi1995", "type": "book", "authors": ["Behzad Razavi"], "title": "Principles of Data Conversion System Design",
-         "publisher": "IEEE Press", "address": "New York, NY, USA", "year": 1995},
-        {"key": "sedra2015", "type": "book", "authors": ["Adel S. Sedra", "Kenneth C. Smith"], "title": "Microelectronic Circuits",
-         "edition": 7, "publisher": "Oxford Univ. Press", "address": "New York, NY, USA", "year": 2015},
-        {"key": "kester2005", "type": "book", "authors": ["Walt Kester"], "title": "The Data Conversion Handbook",
-         "publisher": "Newnes", "address": "Burlington, MA, USA", "year": 2005},
-    ]
+    refs = SAMPLE_REFS
     res = server.create_document(
         template="assignment", title="Assignment on Digital to Analog Conversion Techniques", filename="sample",
         module="ET2013 – Analog Electronics", submission_date="17/05/2026", references=refs, skip_planning=True,
@@ -439,6 +442,39 @@ images:
     save(card(page.crop((0, int(h * 0.04), w, int(h * 0.93))), 700), "equipment-profile.png")
 
 
+def review_round() -> None:
+    render_flowchart(
+        """flowchart TD
+          A([You review the PDF]) --> B[Comments per section<br>in chat or on the PDF]
+          B --> C[Recorded and held:<br>nothing changes yet]
+          C --> D{You say go?}
+          D -- Not yet --> B
+          D -- Go --> E[All edits proposed<br>together, as a preview]
+          E --> F{You agree?}
+          F -- Change --> E
+          F -- Yes --> G[One rebuild,<br>old file kept as v1, v2...]
+          G --> H[Layout check +<br>contact sheet]
+          H --> I([Next review round<br>or submit])
+        """,
+        WORK / "review.png",
+    )
+    save(card(Image.open(WORK / "review.png"), 520), "review-round.png")
+
+
+def contact_sheet_example() -> None:
+    """The sample assignment as a contact sheet, as layout_check produces it."""
+    from kdocs_mcp import layout
+
+    res = server.create_document(
+        template="assignment", title="Assignment on Digital to Analog Conversion Techniques", filename="sheet",
+        module="ET2013 - Analog Electronics", submission_date="17/05/2026", skip_planning=True, references=SAMPLE_REFS,
+        body_markdown=(ROOT / "examples" / "full_assignment.md").read_text(encoding="utf-8"),
+    )
+    pdf = server.export_pdf(res["docx"], force=True)["pdf"]
+    sheet = layout.contact_sheet(Path(pdf), WORK / "sheet.png", cols=5, width_px=260)
+    save(card(Image.open(sheet), 1100), "contact-sheet.png")
+
+
 def _labelled(size, colour, text, name):
     im = Image.new("RGB", size, colour)
     d = ImageDraw.Draw(im)
@@ -491,4 +527,6 @@ if __name__ == "__main__":
     image_confirmation()
     image_sizing()
     profile_example()
+    review_round()
+    contact_sheet_example()
     shutil.rmtree(WORK, ignore_errors=True)

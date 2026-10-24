@@ -48,7 +48,10 @@ mcp = MCPServer(
         "create_document(plan_id=...), review_figures + approve_figures (student approves every figure), "
         "update_section/replace_text for changes (applied live if the document is open in Word; open_in_word "
         "offers that; never pass overwrite_manual_edits=true without the student's consent), "
-        "check_document and check_similarity before export_pdf."
+        "check_document and check_similarity before export_pdf. Follow the brief's format (page_size, margins_cm, body_font, "
+        "body_size_pt, line_spacing, toc_depth, citations). Review rounds: add_review_comments/import_review_comments, "
+        "change nothing until the student says go, then batch_edit (preview, then confirmed=true). Before export: "
+        "check_course_scope (with the lecture PDFs) and layout_check; show the student the contact sheet."
     ),
 )
 
@@ -83,6 +86,7 @@ def set_profile(
     logo_path: str | None = None,
     output_dir: str | None = None,
     image_dir: str | None = None,
+    document_defaults: dict | None = None,
 ) -> dict:
     """Save student details once so every document reuses them. Only the fields given are changed.
 
@@ -94,6 +98,9 @@ def set_profile(
     output_dir: folder where documents are saved (default: Documents/KDocs).
     image_dir: the folder in Downloads where the student keeps their images (default: Downloads/KDocs Images).
         Every image tool uses it, so set it once if the student already made a folder.
+    document_defaults: page and writing settings to use for every new document unless a document says
+        otherwise, e.g. {"page_size": "a4", "margins_cm": 2, "body_font": "Times New Roman", "body_size_pt": 12,
+        "line_spacing": 1.0, "toc_depth": 1, "citations": "external_only"}. Keys as in create_document.
     """
     p = load_profile()
     for key, val in dict(
@@ -108,6 +115,11 @@ def set_profile(
     ).items():
         if val is not None:
             setattr(p, key, val.strip())
+    if document_defaults is not None:
+        unknown = sorted(set(document_defaults) - set(LAYOUT_KEYS))
+        if unknown:
+            return {"error": f"Unknown document_defaults keys: {', '.join(unknown)}. Allowed: {', '.join(LAYOUT_KEYS)}"}
+        p.document_defaults = {**(p.document_defaults or {}), **document_defaults}
     if logo_path and not Path(logo_path).expanduser().is_file():
         return {"error": f"Logo file not found: {logo_path}"}
     where = save_profile(p)
@@ -283,6 +295,253 @@ def place_image(docx_path: str, image: str, section: str, caption: str = "", aft
     return _place(docx_path, [item], confirmed, export_pdf, overwrite_manual_edits)
 
 
+# --------------------------------------------------------------------------- photo fixes, page layout, review rounds
+
+
+@mcp.tool()
+def edit_image(path: str, rotate: int = 0, crop: list[float] | None = None, max_px: int = 0, save_as: str = "") -> dict:
+    """Fix a photo before it goes in the report: turn a sideways phone photo upright (rotate 90/180/270
+    clockwise), crop away empty background around a nameplate (crop = [left, top, right, bottom] percentages),
+    or shrink a very large file (max_px = longest side). A NEW file is saved beside the original in the
+    image library (the original is never changed) and its description is copied. Look at the photo first;
+    nameplate photos are often sideways with no rotation flag, so nothing turns them automatically.
+    For a one-off change inside a report you can also write {rotate=90 crop="5,10,5,10"} on the image."""
+    return image_library.edit(path, rotate, crop, max_px, save_as)
+
+
+@mcp.tool()
+def layout_check(docx_path: str, gap_threshold_percent: int = 25) -> dict:
+    """Check the real page layout before submission. The document is turned into a PDF (Word on Windows, or
+    LibreOffice) from a temporary copy, so the student's open file is not touched. Reports pages that end with
+    a large blank area (and what to shrink or move to fix it), tables broken across pages, pictures that are
+    too big, and how many pages each main section takes. It also saves a contact sheet: every page side by
+    side in one PNG. Look at the contact sheet yourself and show it to the student for a final visual check."""
+    from . import layout
+
+    path = Path(docx_path).expanduser()
+    if not path.is_file():
+        return {"error": f"File not found: {docx_path}"}
+    tmpdir = Path(tempfile.mkdtemp())
+    try:
+        copy = tmpdir / path.name
+        shutil.copy2(path, copy)
+        try:
+            pdf = export.to_pdf(copy, tmpdir)
+        except Exception as exc:
+            return {"error": f"Could not make a PDF to check: {exc}"}
+        heads = []
+        margin = 0.6
+        try:
+            src = load_source(docx_path)
+            heads = [s_.title for s_ in project.sections(src.body_markdown) if s_.level == 1]
+            m = _layout(src, "margins_cm")
+            margin = float(m) / 2.54 if m else 0.5
+        except Exception:
+            pass
+        report = layout.check(pdf, margin_in=margin, gap_threshold=gap_threshold_percent / 100, headings=heads)
+        sheet = layout.contact_sheet(pdf, path.with_name(f"{path.stem}_pages.png"))
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    report["contact_sheet"] = str(sheet)
+    report["next"] = ("Fix each issue (image width/max_height_cm/scale, move a paragraph, shorten a table), rebuild, and "
+                      "run layout_check again. Show the student the contact sheet before export.") if report["issues"] else \
+                     "No layout problems found. Show the student the contact sheet for a final look."
+    return report
+
+
+def _comments(src: DocSource) -> list[dict]:
+    return src.options.setdefault("review_comments", [])
+
+
+@mcp.tool()
+def add_review_comments(docx_path: str, comments: list[dict]) -> dict:
+    """Record the student's review comments WITHOUT changing the document ("hold" mode). Use this while the
+    student is still reviewing ("don't do anything yet, I'll tell you when"). comments: [{"section": "Motor
+    Control Systems", "comment": "too many equations, make it short"}, ...]. Apply them all together with
+    batch_edit only when the student says go."""
+    src = load_source(docx_path)
+    store = _comments(src)
+    start = max([c["id"] for c in store] or [0]) + 1
+    for k, c in enumerate(comments):
+        store.append({"id": start + k, "section": str(c.get("section", "")), "comment": str(c.get("comment", "")).strip(),
+                      "status": "pending", "source": c.get("source", "chat")})
+    save_source(Path(docx_path).expanduser(), src)
+    return {"pending": [c for c in store if c["status"] == "pending"],
+            "note": "Nothing has been changed. Wait for the student's go-ahead, then propose all edits with batch_edit."}
+
+
+@mcp.tool()
+def import_review_comments(docx_path: str, pdf_path: str) -> dict:
+    """Read the comments the student wrote on the PDF (sticky notes, highlights with notes, text boxes) and
+    record each one against the section it sits in, as pending review comments. Nothing is changed."""
+    import pymupdf
+
+    src = load_source(docx_path)
+    heads = [(s_.level, s_.title) for s_ in project.sections(src.body_markdown) if s_.level <= 2]
+    doc = pymupdf.open(str(Path(pdf_path).expanduser()))
+    found_heads = []  # (page, y, title)
+    for p_i, page in enumerate(doc):
+        for _lvl, title in heads:
+            for rect in page.search_for(title)[:1]:
+                found_heads.append((p_i, rect.y0, title))
+    found_heads.sort()
+    new = []
+    for p_i, page in enumerate(doc):
+        for annot in page.annots() or []:
+            text = (annot.info.get("content") or "").strip()
+            if not text:
+                continue
+            y = annot.rect.y0
+            section = ""
+            for hp, hy, title in found_heads:
+                if hp < p_i or (hp == p_i and hy <= y + 2):
+                    section = title
+            new.append({"section": section, "comment": text, "source": f"PDF page {p_i + 1}"})
+    if not new:
+        return {"pending": [], "note": "No comments with text were found in that PDF."}
+    return add_review_comments(docx_path, new)
+
+
+@mcp.tool()
+def review_comments(docx_path: str, include_done: bool = False) -> dict:
+    """List the review comments recorded for this document (pending ones by default)."""
+    src = load_source(docx_path)
+    store = _comments(src)
+    return {"comments": [c for c in store if include_done or c["status"] == "pending"]}
+
+
+_BATCH_OPS = ("update_section", "insert_section", "delete_section", "replace_text")
+
+
+@mcp.tool()
+def batch_edit(docx_path: str, edits: list[dict], confirmed: bool = False, resolves: list[int] | None = None,
+               export_pdf: bool = False, overwrite_manual_edits: bool = False) -> dict:
+    """Apply many changes in ONE rebuild, e.g. all the student's review comments at once.
+
+    edits: in order, each one of
+        {"op": "update_section", "section": "...", "markdown": "..."}
+        {"op": "insert_section", "markdown": "## New part ...", "after": "...", "before": "..."}
+        {"op": "delete_section", "section": "..."}
+        {"op": "replace_text", "find": "...", "replace": "...", "count": 0}
+    resolves: ids of review comments these edits deal with (marked done after the rebuild).
+    The first call (confirmed=false) changes nothing: it shows, for every edit, the section affected and the
+    word count before and after, plus any edit that could not be applied. Show that to the student; call
+    again with confirmed=true only when they say go. The previous file is kept in the versions folder.
+    """
+    src = load_source(docx_path)
+    md = src.body_markdown
+    summary, problems = [], []
+    for n, e in enumerate(edits, 1):
+        op = e.get("op")
+        if op not in _BATCH_OPS:
+            problems.append(f"Edit {n}: unknown op '{op}'. Use one of {', '.join(_BATCH_OPS)}.")
+            continue
+        try:
+            before = len(md.split())
+            if op == "update_section":
+                title = project.find_section(md, e["section"]).title
+                md = project.replace_section(md, e["section"], e["markdown"])
+                what = f"rewrote '{title}'"
+            elif op == "insert_section":
+                md = project.insert_section(md, e["markdown"], e.get("after") or None, e.get("before") or None)
+                what = "inserted " + (project.sections(e["markdown"])[0].title if project.sections(e["markdown"]) else "text")
+            elif op == "delete_section":
+                title = project.find_section(md, e["section"]).title
+                md = project.delete_section(md, e["section"])
+                what = f"removed '{title}'"
+            else:
+                md, k = project.replace_text(md, e["find"], e["replace"], int(e.get("count", 0)))
+                if k == 0:
+                    problems.append(f"Edit {n}: '{e['find']}' was not found.")
+                    continue
+                what = f"replaced '{e['find']}' {k} time(s)"
+            summary.append({"edit": n, "change": what, "words_before": before, "words_after": len(md.split())})
+        except Exception as exc:
+            problems.append(f"Edit {n} ({op}): {exc}")
+    if problems:
+        return {"error": "Some edits could not be applied; nothing was changed.", "problems": problems, "would_apply": summary}
+    if not confirmed:
+        pending = [c for c in _comments(src) if c["status"] == "pending"]
+        unresolved = [c for c in pending if c["id"] not in set(resolves or [])]
+        return {"needs_confirmation": True, "nothing_changed": True, "edits": summary,
+                "comments_not_covered": unresolved,
+                "instructions": "Show the student this list. Apply it with confirmed=true only when they say go."}
+    src.body_markdown = md
+    for c in _comments(src):
+        if c["id"] in set(resolves or []):
+            c["status"] = "done"
+    out = _rebuild(docx_path, src, export_pdf, f"Applied {len(summary)} edit(s) in one rebuild.", None, overwrite_manual_edits)
+    if "error" in out and "open in Word" in out["error"]:
+        out["error"] = ("A batch of edits is applied as one rebuild, so the document must be closed in Word. Ask the "
+                        "student to save and close it, then repeat.")
+    out["edits"] = summary
+    return out
+
+
+# Course terms: words a report might use for something the course calls differently.
+_COURSE_SYNONYMS = {
+    "vfd": ["v/f control", "inverter", "variable speed drive", "variable frequency"],
+    "variable frequency drive": ["v/f control", "inverter", "variable speed drive"],
+    "soft starter": ["power electronic starter", "electronic starter", "reduced voltage starter", "thyristor"],
+    "plc": ["programmable logic controller", "plc"],
+    "scada": ["supervisory control", "scada"],
+    "direct torque control": ["vector control", "field oriented"],
+    "dtc": ["vector control", "field oriented"],
+    "foc": ["vector control", "field oriented"],
+}
+_TECH_TERMS = [
+    "soft starter", "variable frequency drive", "vector control", "field oriented control", "direct torque control",
+    "sensorless", "regenerative braking", "dynamic braking", "plugging", "harmonic", "power factor correction",
+    "slip ring", "wound rotor", "squirrel cage", "star-delta", "autotransformer starter", "rotor resistance starter",
+    "insulation resistance", "polarisation index", "polarization index", "partial discharge", "thermography",
+    "vibration analysis", "motor current signature", "condition monitoring", "affinity laws", "efficiency class",
+    "permanent magnet", "brushless", "stepper", "servo", "synchronous motor", "induction generator",
+]
+
+
+@mcp.tool()
+def check_course_scope(docx_path: str, course_files: list[str], extra_terms: list[str] | None = None) -> dict:
+    """Compare the report with the course material (lecture PDFs, tutorials) and list technical terms and
+    abbreviations the report uses that the course never mentions, with the course's own wording where it has
+    one (e.g. "VFD" -> "V/f control with a PWM inverter"). Topics outside the course should be mentioned only
+    briefly and in simple words, or rewritten in the course's terms."""
+    try:
+        src = load_source(docx_path)
+        report_text = src.body_markdown
+    except Exception:
+        report_text = "\n".join(p.text for p in __import__("docx").Document(str(Path(docx_path).expanduser())).paragraphs)
+    report_text = re.sub(r"(?m)^#+\s*References.*", "", report_text, flags=re.S)
+    course = ""
+    unread = []
+    for f in course_files:
+        try:
+            course += "\n" + ingest.read_text(f).text
+        except Exception as exc:
+            unread.append(f"{f}: {exc}")
+    if not course.strip():
+        return {"error": "None of the course files could be read.", "problems": unread}
+    course_l = " ".join(course.lower().split())
+    found = {}
+    for m in re.finditer(r"\b([A-Z][A-Z0-9]{1,5})s?\b", report_text):
+        ab = m.group(1)
+        if ab in {"II", "III", "IV", "AC", "DC", "IEEE", "IEC", "ISO", "KDU", "PDF", "LV", "MV", "HV"} or ab.isdigit():
+            continue
+        found.setdefault(ab.lower(), ab)
+    low = " ".join(report_text.lower().split())
+    for term in _TECH_TERMS + [t.lower() for t in (extra_terms or [])]:
+        if term in low:
+            found.setdefault(term, term)
+    outside = []
+    for key, shown in sorted(found.items()):
+        if re.search(r"\b" + re.escape(key) + r"\b", course_l):
+            continue
+        alts = [a for a in _COURSE_SYNONYMS.get(key, []) if a in course_l]
+        outside.append({"term": shown, "course_wording": alts[:2],
+                        "advice": (f"Use the course's wording: {alts[0]}." if alts else
+                                   "Not in the course material: keep it to one general sentence in simple words, or leave it out.")})
+    return {"outside_course": outside, "checked_against": len(course_files) - len(unread), "unreadable": unread}
+
+
 PageNumbers = Literal["none", "bottom-center", "bottom-right"]
 
 
@@ -295,6 +554,38 @@ def _references_for(src: DocSource) -> dict[str, dict]:
     return refs
 
 
+# Page, font and writing preferences. A value set on the document wins; otherwise the profile's
+# document_defaults (set_profile); otherwise the house style.
+LAYOUT_KEYS = ("page_size", "margins_cm", "body_font", "body_size_pt", "line_spacing", "toc_depth", "cover_fonts",
+               "citations", "refer_to_figures", "keep_versions", "observed_only")
+LAYOUT_DEFAULTS = {"page_size": "letter", "margins_cm": None, "body_font": "", "body_size_pt": None, "line_spacing": None,
+                   "toc_depth": 3, "cover_fonts": "house", "citations": "all", "refer_to_figures": True,
+                   "keep_versions": True, "observed_only": False}
+
+
+def _layout(src: DocSource, key: str):
+    val = src.options.get(key)
+    if val is None or val == "":
+        val = (load_profile().document_defaults or {}).get(key)
+    return LAYOUT_DEFAULTS[key] if val is None or val == "" else val
+
+
+def _keep_version(out_path: Path) -> str | None:
+    """Before a rebuild overwrites a document, keep the previous one as <name> versions/<name>_vN.docx."""
+    if not out_path.is_file():
+        return None
+    folder = out_path.parent / f"{out_path.stem} versions"
+    folder.mkdir(exist_ok=True)
+    n = 1 + max([int(m.group(1)) for f in folder.glob(f"{out_path.stem}_v*.docx")
+                 if (m := re.search(r"_v(\d+)\.docx$", f.name))] or [0])
+    target = folder / f"{out_path.stem}_v{n}.docx"
+    shutil.copy2(out_path, target)
+    pdf = out_path.with_suffix(".pdf")
+    if pdf.is_file():
+        shutil.copy2(pdf, target.with_suffix(".pdf"))
+    return str(target)
+
+
 def _build(src: DocSource, export_pdf: bool = False, out_path: Path | None = None) -> dict:
     opts = src.options
     style = TEMPLATES[src.template].with_overrides(
@@ -304,6 +595,8 @@ def _build(src: DocSource, export_pdf: bool = False, out_path: Path | None = Non
         title_font=opts.get("title_font") or None,
         table_style=opts.get("table_style") or None,
     )
+    font, size = _layout(src, "body_font"), _layout(src, "body_size_pt")
+    style = style.with_font(font or None, float(size) if size else None, cover_too=_layout(src, "cover_fonts") == "body")
     profile: Profile = load_profile()
     for key in ("name", "reg_no", "intake"):
         if getattr(src, key):
@@ -325,7 +618,15 @@ def _build(src: DocSource, export_pdf: bool = False, out_path: Path | None = Non
         border_width_pt=float(opts.get("border_width_pt", 0.5)),
         border_style=opts.get("border_style") or "single",
         body_markdown=src.body_markdown,
+        page_size=str(_layout(src, "page_size")),
+        margins_cm=float(_layout(src, "margins_cm")) if _layout(src, "margins_cm") else None,
+        line_spacing=float(_layout(src, "line_spacing")) if _layout(src, "line_spacing") else None,
+        toc_depth=int(_layout(src, "toc_depth")),
+        cover_fonts=str(_layout(src, "cover_fonts")),
+        refer_to_figures=bool(_layout(src, "refer_to_figures")),
+        metadata={"title": src.title.strip(), "subject": src.module.strip(), "author": src.name or ""},
     )
+    kept = _keep_version(out_path) if _layout(src, "keep_versions") and src.built_hash else None
     result = build_report(
         style=style,
         profile=profile,
@@ -341,6 +642,8 @@ def _build(src: DocSource, export_pdf: bool = False, out_path: Path | None = Non
     src.built_hash = project.file_hash(result.path)
     save_source(result.path, src)
     response: dict = {"docx": str(result.path), "warnings": result.warnings}
+    if kept:
+        response["previous_version"] = kept
     pending = [f for f in result.figures if not f.approved]
     if result.figures:
         response["figures"] = [
@@ -655,6 +958,17 @@ def create_document(
     members: list[dict] | None = None,
     plan_id: str = "",
     skip_planning: bool = False,
+    page_size: Literal["letter", "a4"] | None = None,
+    margins_cm: float | None = None,
+    body_font: str | None = None,
+    body_size_pt: float | None = None,
+    line_spacing: float | None = None,
+    toc_depth: int | None = None,
+    cover_fonts: Literal["house", "body"] | None = None,
+    citations: Literal["all", "external_only", "none"] | None = None,
+    refer_to_figures: bool | None = None,
+    keep_versions: bool | None = None,
+    observed_only: bool | None = None,
 ) -> dict:
     """Generate the formatted Word document (cover page + body) and save it. Defaults reproduce the master
     assignment format exactly; every extra (TOC, page numbers, captions) is opt-in.
@@ -691,6 +1005,15 @@ def create_document(
     skip_planning: only if the student explicitly says to skip the planning step.
     title_font: override the cover title font (default Agency FB, as in the master).
     name / reg_no / intake: override the stored profile for this document only.
+    Page and writing settings (use what the brief says; unset = profile document_defaults, then house style):
+    page_size: letter (the master) | a4.  margins_cm: one value for all sides, e.g. 2.
+    body_font / body_size_pt: e.g. "Times New Roman", 12 (headings and tables follow the body font).
+    line_spacing: 1.0 for single spacing (house style 1.15).  toc_depth: 1 = main headings only.
+    cover_fonts: house (Aptos / Agency FB) | body (the cover uses the body font as well).
+    citations: all | external_only (do not cite lecture notes) | none.
+    refer_to_figures: false if the student does not want "as shown in Figure n" in the text.
+    keep_versions: keep the previous file as "<name> versions/<name>_vN.docx" on every rebuild (default on).
+    observed_only: visit/lab reports: no sub-heading for anything not seen; one general sentence at most.
     """
     plan = None
     if plan_id:
@@ -726,6 +1049,13 @@ def create_document(
         page_numbers, table_style = merged["page_numbers"], merged["table_style"]
         border_width_pt, border_style = float(merged["border_width_pt"]), merged["border_style"]
         number_equations, figure_captions, toc = merged["number_equations"], merged["figure_captions"], merged["toc"]
+    layout_given = {k: v for k, v in dict(
+        page_size=page_size, margins_cm=margins_cm, body_font=body_font, body_size_pt=body_size_pt,
+        line_spacing=line_spacing, toc_depth=toc_depth, cover_fonts=cover_fonts, citations=citations,
+        refer_to_figures=refer_to_figures, keep_versions=keep_versions, observed_only=observed_only,
+    ).items() if v is not None}
+    if plan is not None:  # page and writing settings agreed in the plan
+        layout_given = {**{k: plan.settings[k] for k in LAYOUT_KEYS if k in plan.settings}, **layout_given}
     src = DocSource(
         template=template,
         title=title,
@@ -755,6 +1085,7 @@ def create_document(
             "department": department,
             "members": list(members or []),
             "plan_id": plan_id,
+            **layout_given,
         },
     )
     result = _build(src, export_pdf)
@@ -970,11 +1301,22 @@ def update_document_settings(
     border_style: Literal["single", "double", "thick-thin", "dotted", "dashed", "none"] | None = None,
     department: str | None = None,
     members: list[dict] | None = None,
+    page_size: Literal["letter", "a4"] | None = None,
+    margins_cm: float | None = None,
+    body_font: str | None = None,
+    body_size_pt: float | None = None,
+    line_spacing: float | None = None,
+    toc_depth: int | None = None,
+    cover_fonts: Literal["house", "body"] | None = None,
+    citations: Literal["all", "external_only", "none"] | None = None,
+    refer_to_figures: bool | None = None,
+    keep_versions: bool | None = None,
+    observed_only: bool | None = None,
     export_pdf: bool = False,
     overwrite_manual_edits: bool = False,
 ) -> dict:
     """Change the cover details or document options (only the fields given) and rebuild. Needs the document
-    to be closed in Word."""
+    to be closed in Word. The page and writing settings are the same as in create_document."""
     src = load_source(docx_path)
     for key, val in dict(title=title, module=module, submission_date=submission_date, template=template, assets_dir=assets_dir).items():
         if val is not None:
@@ -985,7 +1327,9 @@ def update_document_settings(
         figure_captions=figure_captions, number_equations=number_equations, toc=toc, list_of_figures=list_of_figures,
         list_of_tables=list_of_tables, page_numbers=page_numbers, header_text=header_text, footer_text=footer_text,
         table_style=table_style, border_width_pt=border_width_pt, border_style=border_style,
-        department=department, members=members,
+        department=department, members=members, page_size=page_size, margins_cm=margins_cm, body_font=body_font,
+        body_size_pt=body_size_pt, line_spacing=line_spacing, toc_depth=toc_depth, cover_fonts=cover_fonts,
+        citations=citations, refer_to_figures=refer_to_figures, keep_versions=keep_versions, observed_only=observed_only,
     ).items():
         if val is not None:
             src.options[key] = val
@@ -1050,10 +1394,13 @@ def approve_figures(docx_path: str, figures: list[str]) -> dict:
 
 
 @mcp.tool()
-def export_pdf(docx_path: str, force: bool = False) -> dict:
+def export_pdf(docx_path: str, force: bool = False, pdf_name: str = "") -> dict:
     """Save a PDF of a document. On Windows with MS Word, Word refreshes the table of contents, figure
     numbers and cross-references first (and saves them into the .docx). Refuses while generated
-    figures are still awaiting the student's approval, unless force=True (only if the student insists)."""
+    figures are still awaiting the student's approval, unless force=True (only if the student insists).
+    pdf_name: the file name the brief asks for, e.g. "INTAKE42_EE2263_ENG_D_25_0000" (saved beside the .docx).
+    If the document is open in Word, the PDF is made from that window; if a newer build had to be saved as
+    "(new)" because the file was open, export is refused so the old version is not submitted by mistake."""
     path = Path(docx_path).expanduser()
     if not force:
         try:
@@ -1064,9 +1411,36 @@ def export_pdf(docx_path: str, force: bool = False) -> dict:
                         + ". Run review_figures, get approval, then export again."}
         except FileNotFoundError:
             pass
+    warnings = []
+    newer = path.with_name(f"{path.stem} (new){path.suffix}")
+    if newer.is_file() and newer.stat().st_mtime > path.stat().st_mtime:
+        return {"error": f"A newer build was saved as '{newer.name}' because '{path.name}' was open in Word at the time. "
+                "Exporting the old file would undo the latest changes. Ask the student to close the document in Word, "
+                "then rebuild (or rename the new file) and export again.", "newer_file": str(newer)}
+    open_doc = live_word.find_open_document(path)
+    if open_doc is not None:
+        try:
+            if not open_doc.Saved:
+                warnings.append("The document has unsaved changes in Word; they were saved before the PDF was made.")
+        except Exception:
+            pass
+        warnings.append("Exported from the copy open in Word, so the PDF matches what is on screen.")
     try:
         pdf = export.to_pdf(path)
-        return {"pdf": str(pdf), "pages": export.page_count(pdf)}
+        if pdf_name:
+            named = pdf.with_name(re.sub(r"[\\/:*?\"<>|]+", "_", pdf_name.removesuffix(".pdf")) + ".pdf")
+            shutil.move(str(pdf), named)
+            pdf = named
+        out = {"pdf": str(pdf), "pages": export.page_count(pdf)}
+        if warnings:
+            out["warnings"] = warnings
+        try:  # the file now matches what was exported; later rebuilds compare against it
+            src = load_source(docx_path)
+            src.built_hash = project.file_hash(path)
+            save_source(path, src)
+        except Exception:
+            pass
+        return out
     except Exception as exc:
         return {"error": str(exc)}
 
@@ -1314,10 +1688,29 @@ def check_document(
             expected = len(ingest.parse_brief(ingest.read_text(brief_path).text).questions) or None
         except Exception as exc:
             warnings.append(f"Could not read the brief: {exc}")
+    prefs = {k: _layout(src, k) for k in LAYOUT_KEYS} if markdown is not None else {}
     report = quality.check_document(
         path, markdown, warnings, word_limit=word_limit, page_count=pages, page_limit=page_limit,
-        expected_questions=expected, template=template,
+        expected_questions=expected, template=template, prefs=prefs,
     )
+    if markdown is not None:
+        cited = set(re.findall(r"\[@([^\];,\s]+)", markdown)) | set(re.findall(r"@([A-Za-z][\w:-]*)", markdown))
+        refs = _references_for(src)
+        used = {k: e for k, e in refs.items() if k in cited and not k.startswith(("fig:", "tbl:", "tab:", "eq:"))}
+        if prefs.get("citations") == "none" and used:
+            report["issues"].insert(0, {"severity": "error", "where": "references",
+                "message": f"The student asked for no citations, but {len(used)} are cited. Remove them."})
+            report["summary"]["errors"] += 1
+            report["summary"]["ready_to_submit"] = False
+        elif prefs.get("citations") == "external_only":
+            course = [k for k, e in used.items() if (e.get("type") or "").lower() == "lecture"
+                      or re.search(r"\blecture|course notes|tutorial\b", f"{e.get('title', '')} {e.get('howpublished', '')}", re.I)]
+            if course:
+                report["issues"].insert(0, {"severity": "error", "where": "references",
+                    "message": "The student asked for external sources only, but lecture/course notes are cited: "
+                    + ", ".join(course) + ". Remove those citations and keep the wording in the student's own terms."})
+                report["summary"]["errors"] += 1
+                report["summary"]["ready_to_submit"] = False
     if markdown is not None and src.options.get("plan_id"):
         try:
             plan = planning.load(src.options["plan_id"])
