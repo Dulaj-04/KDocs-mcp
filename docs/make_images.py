@@ -475,6 +475,37 @@ def contact_sheet_example() -> None:
     save(card(Image.open(sheet), 1100), "contact-sheet.png")
 
 
+def photo_fix() -> None:
+    """A sideways nameplate photo with lots of background, then rotated and cropped by edit_image."""
+    os.environ["KDOCS_MCP_IMAGES"] = str(WORK / "Downloads" / "KDocs Images")
+    plate = Image.open(_nameplate(WORK / "plate_src.jpg"))
+    canvas = Image.new("RGB", (plate.width + 900, plate.height + 700), (120, 128, 118))
+    canvas.paste(plate, (450, 350))
+    sideways = canvas.rotate(90, expand=True)
+    raw = WORK / "IMG_2087.jpg"
+    sideways.save(raw)
+    server.import_images([str(raw)], names=["motor-nameplate"])
+    fixed = server.edit_image("motor-nameplate.jpg", rotate=90, crop=[18, 20, 18, 20], save_as="motor-nameplate-upright")
+    before = card(Image.open(raw), 300, "Before: sideways, mostly background")
+    after = card(Image.open(fixed["path"]), 420, "After: upright and cropped")
+    save(row([before, after], gap=40), "photo-fix.png")
+
+
+def brief_format() -> None:
+    """The same page in the house style and in a brief's format (A4, 2 cm, Times New Roman 12, single)."""
+    md = (ROOT / "examples" / "full_assignment.md").read_text(encoding="utf-8")
+    common = dict(template="assignment", title="Assignment on Digital to Analog Conversion Techniques",
+                  module="ET2013 - Analog Electronics", submission_date="17/05/2026", skip_planning=True,
+                  references=SAMPLE_REFS, body_markdown=md)
+    house = server.create_document(filename="house", **common)
+    brief = server.create_document(filename="brief", page_size="a4", margins_cm=2, body_font="Times New Roman",
+                                   body_size_pt=12, line_spacing=1.0, **common)
+    a = Image.open(pages(house["docx"], "house")[1])
+    b = Image.open(pages(brief["docx"], "brief")[1])
+    save(row([card(a, 400, "House style (Letter, 1.15 spacing)"),
+              card(b, 400, "Brief: A4, 2 cm, Times New Roman 12, single")], gap=30), "brief-format.png")
+
+
 def _labelled(size, colour, text, name):
     im = Image.new("RGB", size, colour)
     d = ImageDraw.Draw(im)
@@ -528,5 +559,7 @@ if __name__ == "__main__":
     image_sizing()
     profile_example()
     review_round()
+    photo_fix()
+    brief_format()
     contact_sheet_example()
     shutil.rmtree(WORK, ignore_errors=True)

@@ -270,6 +270,11 @@ If your department always asks for the same format, save it once as your default
 > For every document use A4, 2 cm margins, Times New Roman 12, single spacing, contents with main
 > headings only, and don't cite lecture notes.
 
+<p align="center"><img src="docs/images/brief-format.png" width="700" alt="The same page in the house style and in a brief's A4, 2 cm, Times New Roman 12 pt, single-spaced format"></p>
+
+<sub>The same content: house style on the left, and a brief's format on the right (A4, 2 cm margins,
+Times New Roman 12 pt, single spacing).</sub>
+
 ### 2. Start an assignment, and answer the checklist and questions
 
 > Here is my brief: C:\Users\User\Downloads\ET2013_Assignment.pdf. Use lecture 5.
@@ -392,6 +397,14 @@ plans them as a set instead of dropping them in one by one.
 You can also ask for a size: `{width=small|medium|large|full}` or a percentage. An over-tall size
 is reduced automatically and reported. In a side-by-side row, a warning appears if a screenshot is
 too small to read, and the AI is told to use two per row instead of three.
+
+**Fixing photos.** Phone photos of nameplates are often sideways (with no rotation flag, so nothing
+turns them automatically) and mostly background. The AI turns them upright and crops them into a new file,
+keeping your original:
+
+<p align="center"><img src="docs/images/photo-fix.png" width="560" alt="A sideways nameplate photo with a lot of background, and the same photo turned upright and cropped"></p>
+
+> Turn the nameplate photo upright and crop it to the plate.
 
 Your original files are never moved or deleted. Reports find images by file name, so one image can be
 used in several places.
