@@ -15,7 +15,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from pydantic import Field, create_model
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import __version__, export, image_plan, images as image_library, ingest, live_word, planning, project, quality, references
+from . import __version__, export, humanize, image_plan, images as image_library, ingest, labreport, live_word, observations, planning, project, quality, references
 from .builder import BuildOptions, CoverInfo, build_report
 from .guides import guide_for
 from .profile import Profile, load_profile, save_profile
@@ -30,7 +30,8 @@ mcp = MCPServer(
     version=__version__,
     instructions=(
         "Generates university engineering documents (lab reports, CA/simulation reports, Q&A assignments) "
-        "as formatted Word files in the KDU EE house style. This is an INTERACTIVE, PLAN-FIRST workflow:\n"
+        "as formatted Word files in the KDU EE house style.\n"
+        "This is an INTERACTIVE, PLAN-FIRST workflow:\n"
         "1. get_profile (ask for missing name/reg no/intake, then set_profile).\n"
         "2. start_assignment as soon as the student describes a task. Do NOT write anything yet. Show the "
         "requirements checklist with tick boxes and the current defaults (page border, page numbers, tables, ...), "
@@ -48,7 +49,11 @@ mcp = MCPServer(
         "create_document(plan_id=...), review_figures + approve_figures (student approves every figure), "
         "update_section/replace_text for changes (applied live if the document is open in Word; open_in_word "
         "offers that; never pass overwrite_manual_edits=true without the student's consent), "
-        "check_document and check_similarity before export_pdf. Follow the brief's format (page_size, margins_cm, body_font, "
+        "check_document and check_similarity before export_pdf. Lab reports: give start_assignment the lab sheet, the "
+        "friend's report (reference_report) and the screenshots (observations); read every screenshot before asking, add "
+        "your own questions for anything that would be a guess, ask everything in one message, and after the plan is "
+        "approved write from the outline approve_plan returns. Before export run check_observations with the values you "
+        "read, and apply get_humanizer_guide (check_document reports AI tells and wrong arithmetic). Follow the brief's format (page_size, margins_cm, body_font, "
         "body_size_pt, line_spacing, toc_depth, citations). Review rounds: add_review_comments/import_review_comments, "
         "change nothing until the student says go, then batch_edit (preview, then confirmed=true). Before export: "
         "check_course_scope (with the lecture PDFs) and layout_check; show the student the contact sheet."
@@ -72,6 +77,12 @@ def get_profile() -> dict:
         "department": p.department,
         "logo_path": str(p.logo()),
         "output_dir": str(p.out_dir()),
+        "rank": p.rank,
+        "course": p.course,
+        "stream": p.stream,
+        "group": p.group,
+        "partners": list(p.partners or []),
+        "document_defaults": dict(p.document_defaults or {}),
         "missing_fields": p.missing(),
     }
 
@@ -87,6 +98,11 @@ def set_profile(
     output_dir: str | None = None,
     image_dir: str | None = None,
     document_defaults: dict | None = None,
+    rank: str | None = None,
+    course: str | None = None,
+    stream: str | None = None,
+    group: str | None = None,
+    partners: list[str] | None = None,
 ) -> dict:
     """Save student details once so every document reuses them. Only the fields given are changed.
 
@@ -101,6 +117,11 @@ def set_profile(
     document_defaults: page and writing settings to use for every new document unless a document says
         otherwise, e.g. {"page_size": "a4", "margins_cm": 2, "body_font": "Times New Roman", "body_size_pt": 12,
         "line_spacing": 1.0, "toc_depth": 1, "citations": "external_only"}. Keys as in create_document.
+        For lab reports: {"cover_style": "experiment", "full_page_figures": true, "page_size": "a4"}.
+    Lab report cover (stored once, used by every lab report):
+    rank: printed before the name under "RANK & NAME", e.g. "O/C" (leave empty if none).
+    course: e.g. "Electrical and Electronics Engineering".  stream: short form for the observation sheet, e.g. "EE".
+    group: lab group, e.g. "07".  partners: lab partners' names, in cover order (not the student themself).
     """
     p = load_profile()
     for key, val in dict(
@@ -112,9 +133,15 @@ def set_profile(
         logo_path=logo_path,
         output_dir=output_dir,
         image_dir=image_dir,
+        rank=rank,
+        course=course,
+        stream=stream,
+        group=group,
     ).items():
         if val is not None:
             setattr(p, key, val.strip())
+    if partners is not None:
+        p.partners = [str(x).strip() for x in partners if str(x).strip()]
     if document_defaults is not None:
         unknown = sorted(set(document_defaults) - set(LAYOUT_KEYS))
         if unknown:
@@ -557,10 +584,12 @@ def _references_for(src: DocSource) -> dict[str, dict]:
 # Page, font and writing preferences. A value set on the document wins; otherwise the profile's
 # document_defaults (set_profile); otherwise the house style.
 LAYOUT_KEYS = ("page_size", "margins_cm", "body_font", "body_size_pt", "line_spacing", "toc_depth", "cover_fonts",
-               "citations", "refer_to_figures", "keep_versions", "observed_only")
+               "citations", "refer_to_figures", "keep_versions", "observed_only", "cover_style", "full_page_figures")
 LAYOUT_DEFAULTS = {"page_size": "letter", "margins_cm": None, "body_font": "", "body_size_pt": None, "line_spacing": None,
                    "toc_depth": 3, "cover_fonts": "house", "citations": "all", "refer_to_figures": True,
-                   "keep_versions": True, "observed_only": False}
+                   "keep_versions": True, "observed_only": False, "cover_style": "standard", "full_page_figures": False}
+# Details shown on the "experiment" cover (lab reports), kept in the document's options.
+COVER_KEYS = ("experiment_no", "instructor", "partners", "performance_date", "course", "group")
 
 
 def _layout(src: DocSource, key: str):
@@ -625,7 +654,12 @@ def _build(src: DocSource, export_pdf: bool = False, out_path: Path | None = Non
         cover_fonts=str(_layout(src, "cover_fonts")),
         refer_to_figures=bool(_layout(src, "refer_to_figures")),
         metadata={"title": src.title.strip(), "subject": src.module.strip(), "author": src.name or ""},
+        figure_max_h_in=99.0 if _layout(src, "full_page_figures") else None,
     )
+    cover_style = str(_layout(src, "cover_style"))
+    partners = opts.get("partners")
+    if partners is None or partners == []:
+        partners = list(profile.partners or []) if cover_style == "experiment" else []
     kept = _keep_version(out_path) if _layout(src, "keep_versions") and src.built_hash else None
     result = build_report(
         style=style,
@@ -633,6 +667,9 @@ def _build(src: DocSource, export_pdf: bool = False, out_path: Path | None = Non
         cover=CoverInfo(
             title=src.title.strip(), module=src.module.strip(), submission_date=src.submission_date,
             department=opts.get("department") or "", members=list(opts.get("members") or []),
+            style=cover_style, experiment_no=str(opts.get("experiment_no") or ""), instructor=opts.get("instructor") or "",
+            partners=list(partners), performance_date=opts.get("performance_date") or "",
+            course=opts.get("course") or "", group=str(opts.get("group") or ""),
         ),
         markdown=src.body_markdown,
         out_path=out_path,
@@ -659,8 +696,11 @@ def _build(src: DocSource, export_pdf: bool = False, out_path: Path | None = Non
     figs = build_opts.figures_dir
     if figs.is_dir() and any(figs.iterdir()):
         response["figures_folder"] = str(figs)
-    if profile.missing():
-        response["warnings"].append(f"Cover is missing {', '.join(profile.missing())}; call set_profile to store them.")
+    missing = profile.missing()
+    if cover_style == "experiment":  # the lab report cover has no intake line
+        missing = [m for m in missing if m != "intake"]
+    if missing:
+        response["warnings"].append(f"Cover is missing {', '.join(missing)}; call set_profile to store them.")
     if export_pdf:
         try:
             response["pdf"] = str(export.to_pdf(result.path))
@@ -715,16 +755,28 @@ async def _ask_with_form(ctx: Context, plan: "planning.Plan") -> bool:
 
 
 @mcp.tool()
-async def start_assignment(request: str, ctx: Context, template: str = "", brief_path: str = "") -> dict:
+async def start_assignment(request: str, ctx: Context, template: str = "", brief_path: str = "",
+                           reference_report: str = "", observations: list[str] | None = None) -> dict:
     """FIRST STEP for any new assignment, lab report or CA report. Call it as soon as the student describes
     the task, before writing anything. It creates a plan and returns a requirements checklist (tick boxes),
     the current defaults (page border, page numbers, tables, ...) and every open question.
 
     request: the student's request in their words. template: assignment | lab_report | ca_report if known.
     brief_path: the brief / lab sheet, if given (module, title, due date and questions are pre-filled).
+    reference_report: a friend's finished report the student wants followed (layout, and the instructor, experiment
+        no. and date of performance once the student confirms them). Never a source of wording or results.
+    observations: the student's screenshots / exported PDFs / folders. They are copied into the report's assets
+        folder (PDF pages rendered and trimmed) and listed so you can read them before asking the questions.
+    For lab reports the checklist gets extra questions learned from earlier reports (cover details to confirm,
+    missing values, choices and estimates in the lab sheet, discussion changes, layout), each with a proposed answer.
     If the app supports forms, the checklist is shown to the student directly."""
     plan = planning.new_plan(request, template)
     detected = {}
+    lab_extra: dict = {}
+    if reference_report or observations or (template == "lab_report" and brief_path):
+        lab_extra = _start_lab(plan, brief_path, reference_report, observations)
+        if "error" in lab_extra:
+            return lab_extra
     if brief_path:
         try:
             b = ingest.parse_brief(ingest.read_text(brief_path).text)
@@ -735,26 +787,83 @@ async def start_assignment(request: str, ctx: Context, template: str = "", brief
             plan.answers["brief"] = brief_path
         except Exception as exc:
             detected = {"brief_error": str(exc)}
+    if plan.lab:
+        d = plan.lab.get("details") or {}
+        plan.answers.update({k: d[k] for k in ("module", "title") if d.get(k) and not plan.answers.get(k)})
+        if plan.lab.get("observations"):
+            plan.answers["materials"] = plan.lab.get("assets_dir", "")
     plan.open_questions = [q for q in plan.open_questions if q["key"] not in plan.answers]
     planning.save(plan)
 
     form_used = _elicitation_supported(ctx) and await _ask_with_form(ctx, plan)
     plan = planning.load(plan.id)
-    return {
+    out = {
         "plan_id": plan.id,
         "form_answered_by_student": form_used,
         "checklist": planning.checklist_markdown(plan),
         "open_questions": [q["question"] for q in plan.open_questions],
         "detected_from_brief": detected,
-        "instruction": (
+    }
+    if plan.lab:
+        out.update(lab_extra)
+    out["instruction"] = (
             "STOP. Do not write the document yet. "
+            + ("LAB REPORT: first open and read every screenshot listed under lab.screenshots, then add your own "
+               "questions for anything that would otherwise be a guess (see lab.screenshot_checklist). Ask the lab "
+               "questions with their proposed answers in the same message as the checklist, so the student can reply "
+               "'yes' to most. " if plan.lab else "")
             + ("The student filled in the form; confirm the remaining open questions (if any). " if form_used else
                "Show the student the checklist above exactly as tick boxes, list the defaults and ask if any should "
                "change, and ask ALL the open questions in ONE message. ")
             + "Add your own questions if the brief is ambiguous. Wait for the reply, then draft a rough plan "
             "(the steps you will take) and call save_plan."
-        ),
-    }
+    )
+    return out
+
+
+def _start_lab(plan: "planning.Plan", lab_sheet: str, reference_report: str, observations: list[str] | None) -> dict:
+    """Read the lab sheet, the reference report and the observations into plan.lab, set the lab layout defaults,
+    and add the clarifying questions learned from earlier lab reports to the plan's open questions."""
+    profile = load_profile()
+    sheet, ref = {}, {}
+    try:
+        if lab_sheet:
+            sheet = labreport.parse_lab_sheet(ingest.read_text(lab_sheet).text)
+        if reference_report:
+            ref = labreport.parse_reference(ingest.read_text(reference_report).text)
+    except Exception as exc:
+        return {"error": f"Could not read {lab_sheet if not sheet else reference_report}: {exc}"}
+    details = {"title": sheet.get("title", ""), "module": sheet.get("module", ""),
+               "experiment_no": ref.get("experiment_no", ""), "instructor": ref.get("instructor", ""),
+               "performance_date": ref.get("performance_date", ""),
+               "submission_date": dt.date.today().strftime("%d/%m/%Y")}
+    assets = profile.out_dir() / "Lab reports" / f"{plan.id}_assets"
+    obs, notes = labreport.collect_observations(list(observations or []), assets) if observations else ([], [])
+    plan.template = plan.settings["template"] = "lab_report"
+    plan.settings.update({"cover_style": "experiment", "full_page_figures": True, "page_size": "a4"})
+    plan.requirements.update({"include_photos_screenshots": bool(obs), "worked_calculations": True})
+    plan.lab = {"lab_sheet": lab_sheet, "reference_report": reference_report, "sheet": sheet,
+                "reference_sections": ref.get("sections", []), "details": details,
+                "observations": obs, "assets_dir": str(assets) if obs else ""}
+    questions = labreport.clarifying_questions(plan.lab, profile, notes)
+    plan.lab["questions"] = questions
+    # the lab questions replace the generic ones they cover
+    covered = {"title", "module", "brief", "materials", "group", "limits", "submission_date", "lecturer_requirements"}
+    if lab_sheet:
+        plan.answers["brief"] = lab_sheet
+    plan.open_questions = [q for q in plan.open_questions if q["key"] not in covered] + [
+        {"key": f"lab_{q['id']}", "question": q["question"] + (f" (proposed: {q['proposed']})" if q["proposed"] else "")}
+        for q in questions]
+    planning.save(plan)
+    return {"lab": {
+        "details_to_confirm": details,
+        "lab_sheet": {k: sheet.get(k) for k in ("aim", "activities", "observation_tables", "questions", "choice_steps")},
+        "reference_sections": ref.get("sections", []),
+        "screenshots": [{**o, "path": str(assets / o["file"])} for o in obs],
+        "questions": questions,
+        "screenshot_checklist": labreport.SCREENSHOT_CHECKLIST,
+        "warnings": notes,
+    }}
 
 
 @mcp.tool()
@@ -836,12 +945,24 @@ def approve_plan(plan_id: str, student_reply: str) -> dict:
     plan.history.append({"at": dt.datetime.now().isoformat(timespec="seconds"), "event": "approved", "student": student_reply})
     planning.save(plan)
     first = plan.steps[0]["title"]
-    return {
+    out = {
         "status": "approved",
         "plan": planning.plan_markdown(plan),
         "instruction": f"Start step 1 ({first}). Call update_plan_step when it begins and when it is done, and "
         "check in with the student after every step.",
     }
+    if plan.lab:
+        d = plan.lab.setdefault("details", {})
+        for key in ("title", "module", "experiment_no", "instructor", "performance_date", "submission_date"):
+            if plan.answers.get(key):
+                d[key] = plan.answers[key]
+        planning.save(plan)
+        out["lab_outline"] = labreport.skeleton(plan.lab, load_profile())
+        out["lab_rules"] = labreport.LAB_RULES
+        out["instruction"] += (" Write the lab report from lab_outline, following lab_rules and the student's answers; "
+                               "replace every [TBD]. Pass plan_id to create_document: the cover details, assets folder and "
+                               "lab layout come from the plan.")
+    return out
 
 
 @mcp.tool()
@@ -969,6 +1090,14 @@ def create_document(
     refer_to_figures: bool | None = None,
     keep_versions: bool | None = None,
     observed_only: bool | None = None,
+    cover_style: Literal["standard", "experiment"] | None = None,
+    full_page_figures: bool | None = None,
+    experiment_no: str = "",
+    instructor: str = "",
+    partners: list[str] | None = None,
+    performance_date: str = "",
+    course: str = "",
+    group: str = "",
 ) -> dict:
     """Generate the formatted Word document (cover page + body) and save it. Defaults reproduce the master
     assignment format exactly; every extra (TOC, page numbers, captions) is opt-in.
@@ -1014,6 +1143,14 @@ def create_document(
     refer_to_figures: false if the student does not want "as shown in Figure n" in the text.
     keep_versions: keep the previous file as "<name> versions/<name>_vN.docx" on every rebuild (default on).
     observed_only: visit/lab reports: no sub-heading for anything not seen; one general sentence at most.
+    cover_style: standard (name / reg no / intake / date lines) | experiment (KDU lab report cover: experiment no.,
+        underlined title, borderless table of instructor and partners | rank & name, SVC no., course, group, dates).
+    full_page_figures: let screenshots grow to the full page height (default: about half a page), so software
+        output such as PVsyst or SAM pages can be read. A per-image {max_height_cm=..} still wins.
+    experiment_no / instructor / partners / performance_date / course / group: details for the experiment cover.
+        partners and course/group default to the profile (set_profile). Partners: names only, in cover order.
+    With a lab plan (start_assignment with a lab sheet / reference report), the confirmed experiment details,
+    the assets folder and the lab layout settings are taken from the plan when not given here.
     """
     plan = None
     if plan_id:
@@ -1053,7 +1190,16 @@ def create_document(
         page_size=page_size, margins_cm=margins_cm, body_font=body_font, body_size_pt=body_size_pt,
         line_spacing=line_spacing, toc_depth=toc_depth, cover_fonts=cover_fonts, citations=citations,
         refer_to_figures=refer_to_figures, keep_versions=keep_versions, observed_only=observed_only,
+        cover_style=cover_style, full_page_figures=full_page_figures,
     ).items() if v is not None}
+    cover_given = {k: v for k, v in dict(experiment_no=experiment_no, instructor=instructor, partners=partners,
+                                         performance_date=performance_date, course=course, group=group).items() if v}
+    if plan is not None and plan.lab:  # details the student confirmed while planning a lab report
+        d = {**(plan.lab.get("details") or {}), **{k: v for k, v in plan.answers.items()
+                                                   if k in ("experiment_no", "instructor", "performance_date")}}
+        cover_given = {**{k: d[k] for k in ("experiment_no", "instructor", "performance_date") if d.get(k)}, **cover_given}
+        assets_dir = assets_dir or plan.lab.get("assets_dir", "")
+        submission_date = submission_date or plan.answers.get("submission_date") or d.get("submission_date", "")
     if plan is not None:  # page and writing settings agreed in the plan
         layout_given = {**{k: plan.settings[k] for k in LAYOUT_KEYS if k in plan.settings}, **layout_given}
     src = DocSource(
@@ -1086,6 +1232,7 @@ def create_document(
             "members": list(members or []),
             "plan_id": plan_id,
             **layout_given,
+            **cover_given,
         },
     )
     result = _build(src, export_pdf)
@@ -1312,11 +1459,19 @@ def update_document_settings(
     refer_to_figures: bool | None = None,
     keep_versions: bool | None = None,
     observed_only: bool | None = None,
+    cover_style: Literal["standard", "experiment"] | None = None,
+    full_page_figures: bool | None = None,
+    experiment_no: str | None = None,
+    instructor: str | None = None,
+    partners: list[str] | None = None,
+    performance_date: str | None = None,
+    course: str | None = None,
+    group: str | None = None,
     export_pdf: bool = False,
     overwrite_manual_edits: bool = False,
 ) -> dict:
     """Change the cover details or document options (only the fields given) and rebuild. Needs the document
-    to be closed in Word. The page and writing settings are the same as in create_document."""
+    to be closed in Word. The page, writing and experiment-cover settings are the same as in create_document."""
     src = load_source(docx_path)
     for key, val in dict(title=title, module=module, submission_date=submission_date, template=template, assets_dir=assets_dir).items():
         if val is not None:
@@ -1330,6 +1485,8 @@ def update_document_settings(
         department=department, members=members, page_size=page_size, margins_cm=margins_cm, body_font=body_font,
         body_size_pt=body_size_pt, line_spacing=line_spacing, toc_depth=toc_depth, cover_fonts=cover_fonts,
         citations=citations, refer_to_figures=refer_to_figures, keep_versions=keep_versions, observed_only=observed_only,
+        cover_style=cover_style, full_page_figures=full_page_figures, experiment_no=experiment_no, instructor=instructor,
+        partners=partners, performance_date=performance_date, course=course, group=group,
     ).items():
         if val is not None:
             src.options[key] = val
@@ -1711,6 +1868,21 @@ def check_document(
                     + ", ".join(course) + ". Remove those citations and keep the wording in the student's own terms."})
                 report["summary"]["errors"] += 1
                 report["summary"]["ready_to_submit"] = False
+    if markdown is not None:  # AI-writing tells and worked equations that don't add up
+        extra = []
+        hum = humanize.lint(markdown)
+        for f in [f for f in hum["findings"] if f["strength"] == "fix"][:12]:
+            extra.append({"severity": "warning", "where": f"line {f['line']}: {f['excerpt'][:60]}",
+                          "message": f"Sounds AI-written ({f['rule']}): {f['advice']} (get_humanizer_guide)"})
+        if hum["summary"]["weak_tells"]:
+            extra.append({"severity": "info", "where": "wording", "message": f"{hum['summary']['weak_tells']} weaker AI tell(s) "
+                          f"({', '.join(k for k, v in hum['summary']['by_rule'].items())}); run humanize_check for the list."})
+        for i in observations.check_calculations(markdown):
+            extra.append({k: i[k] for k in ("severity", "where", "message")})
+        for i in extra:
+            report["summary"][{"error": "errors", "warning": "warnings", "info": "info"}[i["severity"]]] += 1
+        report["issues"] = [i for i in extra if i["severity"] == "error"] + report["issues"] + [i for i in extra if i["severity"] != "error"]
+        report["summary"]["ready_to_submit"] = report["summary"]["errors"] == 0
     if markdown is not None and src.options.get("plan_id"):
         try:
             plan = planning.load(src.options["plan_id"])
@@ -1755,6 +1927,66 @@ def check_similarity(docx_path: str, sources: list[str], threshold_percent: int 
         except Exception as exc:
             return {"error": f"Could not read {s}: {exc}"}
     return quality.similarity_report(path, texts, threshold=threshold_percent / 100)
+
+
+# --------------------------------------------------------------------------- AI-writing tells and observations
+
+
+@mcp.tool()
+def get_humanizer_guide() -> str:
+    """The humanize pass for report prose (after the Humanizer skill, github.com/blader/humanizer, MIT): which AI
+    writing tells to remove and how, keeping every number, table, equation, label and citation unchanged. Apply it
+    to the whole body as the last writing step, then run humanize_check."""
+    return humanize.HUMANIZER_GUIDE
+
+
+@mcp.tool()
+def humanize_check(body_markdown: str = "", docx_path: str = "") -> dict:
+    """Lint report prose for AI-writing tells before building: not-X-but-Y contrasts, one-line closers, staged
+    run-ups, em/en dashes, decorative bold, chatbot residue, writing about the document, stock AI words, inflated
+    significance, -ing tails, stacked hedges. Give body_markdown, or docx_path of a KDocs document. Strong tells
+    ("fix") should all be rewritten; weak ones ("review") matter when several cluster. Rewrite with
+    get_humanizer_guide, then check again until the verdict is 'clean' or 'review'."""
+    md = body_markdown
+    if not md and docx_path:
+        try:
+            md = load_source(docx_path).body_markdown
+        except FileNotFoundError as exc:
+            return {"error": str(exc)}
+    if not md:
+        return {"error": "Give body_markdown or docx_path."}
+    return humanize.lint(md)
+
+
+@mcp.tool()
+def check_observations(
+    facts: list[dict] | None = None,
+    body_markdown: str = "",
+    docx_path: str = "",
+    superseded_values: list | None = None,
+    assets_dir: str = "",
+) -> dict:
+    """Check the report against the values read from the screenshots, and re-do the arithmetic of every
+    worked equation.
+
+    facts: one entry per value you read off a screenshot or export, e.g.
+        {"name": "Capacity factor", "value": "16.1", "unit": "%", "source": "sam-results.png",
+         "aliases": ["CF"]}. Text values work too ({"name": "Turbine model", "value": "Evance R9000"}).
+    superseded_values: values from an earlier run that were replaced, e.g. [{"value": "17.9", "unit": "%"}];
+        any that survive are errors.
+    Reports facts never used, sentences/table rows that name a fact with a different number, stale values,
+    screenshots missing or not shown, untraced numbers in the observation tables, and equations whose numbers do
+    not give the stated result. Give body_markdown, or docx_path of a KDocs document."""
+    md, assets = body_markdown, assets_dir
+    if not md and docx_path:
+        try:
+            src = load_source(docx_path)
+        except FileNotFoundError as exc:
+            return {"error": str(exc)}
+        md, assets = src.body_markdown, assets or src.assets_dir
+    if not md:
+        return {"error": "Give body_markdown or docx_path."}
+    return observations.check(md, facts or [], superseded_values, assets or None)
 
 
 def main() -> None:

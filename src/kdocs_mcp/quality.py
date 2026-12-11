@@ -237,7 +237,7 @@ def check_document(
         add("info", "spelling", f"Dictionary spell check skipped: {exc}")
 
     # Repeated words
-    for m in re.finditer(r"\b(\w+)\s+\1\b", text, re.I):
+    for m in re.finditer(r"\b(\w+)[ \t]+\1\b", text, re.I):  # not across paragraphs or table cells
         if m.group(1).lower() not in ("that", "had", "is"):
             add("warning", m.group(0), f"Repeated word: '{m.group(0)}'")
 
@@ -301,7 +301,8 @@ def check_document(
         if template == "lab_report":
             have = {s["title"].strip().lower() for s in secs if s["level"] == 1}
             for need in ("aim", "procedure", "result", "discussion", "conclusion"):
-                if not any(h.startswith(need) for h in have):
+                alts = (need, "observation") if need == "result" else (need,)  # an Observation Sheet holds the results
+                if not any(h.startswith(alts) for h in have):
                     add("warning", need, f"Lab report has no '{need.title()}' section.")
 
     if word_limit and total_words > word_limit:

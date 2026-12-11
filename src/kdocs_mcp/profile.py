@@ -37,6 +37,12 @@ class Profile:
     output_dir: str = ""
     image_dir: str = ""  # the student's own image folder (default: Downloads/KDocs Images)
     document_defaults: dict = field(default_factory=dict)  # page/font/writing settings for new documents
+    # Lab report cover (experiment layout): shown in the details table under the title.
+    rank: str = ""  # e.g. "O/C" or "Cdt"; printed in front of the name under "RANK & NAME"
+    course: str = ""  # e.g. "Electrical and Electronics Engineering"
+    stream: str = ""  # short form for the observation sheet, e.g. "EE"
+    group: str = ""  # lab group, e.g. "07"
+    partners: list = field(default_factory=list)  # lab partners' names, in the order the cover lists them
 
     def logo(self) -> Path:
         if self.logo_path and Path(self.logo_path).expanduser().is_file():
@@ -45,6 +51,9 @@ class Profile:
 
     def out_dir(self) -> Path:
         return Path(self.output_dir).expanduser() if self.output_dir else default_output_dir()
+
+    def rank_and_name(self) -> str:
+        return f"{self.rank} {self.name}".strip()
 
     def missing(self) -> list[str]:
         return [f for f in ("name", "reg_no", "intake") if not getattr(self, f)]

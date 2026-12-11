@@ -1,5 +1,46 @@
 # Changelog
 
+## 2.1.0
+
+Lab reports, extended from what building the Solar PV and Wind Power reports by hand taught
+([what was learned](docs/lab-report-learnings.md)). The plan-first procedure stays the base.
+
+**Planning**
+- `start_assignment` takes `reference_report` and `observations` besides the lab sheet (`brief_path`). It reads
+  the lab sheet (activities, observation tables, discussion questions, steps that leave a choice or estimate to
+  the student), the reference report (experiment no., instructor, dates, section order) and copies the
+  screenshots into an assets folder (PDF pages rendered and trimmed). It adds questions learned from those
+  reports to the checklist, each with the lesson behind it and a proposed answer, plus a checklist for the AI to
+  read the screenshots and ask about anything that would otherwise be a guess. Lab layout defaults (experiment
+  cover, full-page screenshots, A4) are proposed in the checklist.
+- `approve_plan` returns the lab outline (with the confirmed details) and the lab writing rules.
+- `create_document` with a lab plan takes the confirmed experiment details, assets folder and layout from it.
+- New checklist items: check every number against the screenshots, and a final humanize pass.
+
+**New tools**
+- `humanize_check` and `get_humanizer_guide`: AI-writing lint and rewrite rules, after the Humanizer skill
+  (github.com/blader/humanizer, MIT).
+- `check_observations`: report against the values read from the screenshots (unused, contradicting and
+  superseded values, missing screenshots, untraced table values) and a recomputation of every numeric
+  display equation.
+
+**Layout**
+- `cover_style="experiment"`: the KDU lab cover (experiment no., underlined title, borderless table of
+  instructor and partners | rank & name, SVC no., course, group, dates). On `create_document` and
+  `update_document_settings`, or as a default in `document_defaults`.
+- `full_page_figures`: screenshots may fill the page height. An explicit `max_height_cm` now also replaces
+  the half-page cap.
+- ```` ```fields ```` block: "Label : value" lines on one tab stop (observation sheet header).
+
+**Profile**
+- `set_profile` stores `rank`, `course`, `stream`, `group` and `partners` for the lab cover.
+
+**Checks**
+- `check_document` also reports strong AI-writing tells and worked equations whose numbers don't give the
+  stated result.
+- `check_document` accepts an Observation section in place of Result in lab reports, and no longer reports
+  a "repeated word" across table cells or paragraphs. The experiment cover does not ask for an intake.
+
 ## 2.0.0
 
 Lessons from producing a complete industrial visit report end to end.
