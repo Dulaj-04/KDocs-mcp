@@ -7,8 +7,9 @@ screenshots. Both needed hand work that KDocs could not do at the time: a build 
 and the image size limit, several rounds of checking numbers against screenshots, and a separate "humanizer"
 pass over the prose.
 
-This note records what went wrong, what worked, and what is now built into KDocs so that the next report
-needs one short request.
+This note records what went wrong, what worked, and what is now built into KDocs. KDocs keeps its
+plan-first procedure (checklist, questions, plan, approval, then writing). The lessons are added to it as
+extra questions to ask before writing, rules for the writing, and checks before the PDF.
 
 ## 1. What the student asked for, in their own review comments
 
@@ -26,8 +27,8 @@ needs one short request.
 
 1. The friend's report is for layout only. It gives the section order, the cover layout and, when the
    student says so, the instructor's name, the experiment number and the date of performance. Its wording,
-   data and figures must not be reused. `build_lab_report` now runs a similarity check against it (the lab
-   sheet's own questions are excluded, since every report repeats them).
+   data and figures must not be reused. The first question KDocs now asks is whether to take those details
+   from it, and `check_similarity` against it is part of the final checks.
 2. The student's details are fixed. Name, SVC number, course, group and partners were asked for in the
    first report and reused in the second. They are now stored with `set_profile` (`course`, `stream`,
    `group`, `partners`, `rank`) and go on every lab cover without a question.
@@ -35,7 +36,8 @@ needs one short request.
    friend's submission date had already passed.
 4. The lab sheet sets the content. Its activities became the Procedure sub-headings, its observation
    tables became the Observation Sheet tables, and its discussion questions were answered in order.
-   `prepare_lab_report` now reads all of these out of the PDF.
+   `start_assignment` now reads all of these out of the PDF, plus the steps where the lab sheet leaves a
+   choice or an estimate to the student, and asks about those.
 5. Missing data is flagged, never invented. The wind report first went out with a site borrowed from the
    solar report because no Global Wind Atlas data had been sent. That was stated openly, and the student then
    sent the screenshots. The skeleton now marks every gap with `[TBD]`, and nothing is built while one is left.
@@ -60,7 +62,7 @@ KDocs cannot read images itself; the AI does. So the check is split:
 
 - The AI reads each screenshot and records what it read as a fact:
   `{"name": "Capacity factor", "value": "16.1", "unit": "%", "source": "sam-results.png"}`.
-- `check_observations` (also run inside `build_lab_report`) then reports a fact never used in the report,
+- `check_observations` then reports a fact never used in the report,
   a sentence or table row that names a fact but gives another number with the same unit, any
   superseded value from an earlier run that survived a re-run, screenshots that are missing or never
   shown, numbers in the observation tables that match no fact, and worked equations whose arithmetic is
@@ -105,8 +107,8 @@ these reports, and what we learned:
 - A lab report keeps a neutral voice. The humanizer adds opinions and asides to personal writing; a lab
   report stays neutral, past tense and mostly passive. The built-in guide is cut down for that register.
 - Run it last, and again after every change. New text added late (the Wind Atlas section, the k = 2.7
-  rerun) needed its own pass. A one-off skill call is easy to forget, so it is now a gate: `build_lab_report`
-  will not build while the prose has strong tells.
+  rerun) needed its own pass. A one-off skill call is easy to forget, so it is now on the plan checklist, and
+  `check_document` reports any strong tell left in the text.
 
 What is built in:
 
@@ -119,35 +121,43 @@ What is built in:
 The lint cannot judge rhythm or whether a sentence adds anything. The rewrite is still the AI's job; the
 lint makes sure it happened and that nothing slipped back in.
 
-## 6. The one-prompt flow
+## 6. How the lessons fit into the KDocs procedure
 
-One sentence and three attachments are now enough:
+Every report raised questions that had to be settled with the student before the text could be right: which
+details to take from the friend's report, whether partners and the group were the same, a site that had no
+Wind Atlas data yet, a house load nobody had given, a k factor that did not match the atlas, and which of two
+simulation runs was final. Asking them late meant rebuilding the report each time. So KDocs now asks them
+first, inside its normal procedure:
 
-> Write my lab report. Lab sheet, my friend's report and my SAM screenshots are attached.
+1. `get_profile`: the cover details and partners stored from last time.
+2. `start_assignment` with the lab sheet (`brief_path`), the friend's report (`reference_report`) and the
+   screenshots (`observations`). Besides the usual checklist it returns:
+   - what it read: the lab sheet's activities, observation tables and discussion questions, the friend's
+     experiment no., instructor and dates, and the screenshot paths;
+   - questions from these lessons, each with the reason and a proposed answer: use the friend's details?
+     submission date today? same group and partners? anything missing from the screenshots? what did you
+     choose or estimate where the lab sheet leaves it to you? any change to the discussion questions or limits?
+     same layout as last time?
+   - a checklist for the AI to read every screenshot first and add its own questions: values the lab sheet
+     asks for that no screenshot shows, values read roughly off a graph, inputs that disagree (the k factor
+     against the atlas), software defaults that may be unintended, screenshots from more than one run, and
+     totals that depend on the method (losses in series).
+   All of it goes to the student in one message, so most answers can be "yes".
+3. `save_plan` and `approve_plan` as before. On approval a lab plan also returns the outline in the student's
+   layout with the confirmed details filled in, and the writing rules.
+4. Writing, figures and check-ins step by step, as before. `create_document` takes the confirmed cover
+   details, the screenshots folder and the lab layout from the plan.
+5. Before the PDF: `check_observations` with the values read from the screenshots, the humanize pass
+   (`get_humanizer_guide`), `check_document` (which now also reports AI tells and wrong arithmetic),
+   `check_similarity` against the friend's report, and `layout_check`.
+6. The reply names which details came from the friend's report, every assumption the student agreed to, and
+   anything still missing.
 
-What happens:
-
-1. `get_profile`: the student's cover details and partners are already stored.
-2. `prepare_lab_report(lab_sheet, observations, reference_report)`: reads the lab sheet (module, title, aim,
-   activities, observation tables, questions) and the reference report (experiment no., instructor, dates,
-   section order). It copies the screenshots into a job folder (PDF pages are rendered and trimmed) and
-   returns a Markdown skeleton in the student's layout with the cover and observation header filled in,
-   `[TBD]` everywhere the AI must write or read a value, plus the writing rules and where each detail came from.
-3. The AI reads every screenshot, writes the body and records the facts it read.
-4. The AI applies `get_humanizer_guide`.
-5. `build_lab_report(job_id, body_markdown, facts)`: gates first (no `[TBD]`, no strong AI tells, no
-   observation errors), then the build (experiment cover, A4, full-page screenshots), `check_document`, a
-   similarity check against the friend's report, `layout_check` with a contact sheet, and the PDF.
-   `deliver_to` copies the .docx, .pdf and .kdocs.json to a folder.
-6. The reply tells the student the files, the page count, which details came from the reference report,
-   every assumption, and anything still missing.
-
-The MCP prompt `lab_report` starts this flow in apps that show prompts. The plan-first workflow is
-unchanged for assignments and other reports, and every existing tool works as before.
+Assignments and other reports keep the procedure exactly as it was.
 
 ## 7. Still manual
 
 - Reading values off graphs is the AI's judgement. Facts keep that judgement visible and checkable.
 - Cropping a screenshot to the useful part (beyond trimming white margins) is still done with `edit_image`.
-- Lab sheets with an unusual layout may not parse fully. Whatever `prepare_lab_report` cannot find is listed
-  as missing, so it can be asked for once.
+- Lab sheets with an unusual layout may not parse fully. Whatever `start_assignment` cannot find becomes a
+  question, so it is asked for once.

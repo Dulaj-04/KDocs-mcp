@@ -1,13 +1,16 @@
-"""One-prompt lab reports: lab sheet + a friend's finished report + the student's screenshots -> finished report.
+"""Lab reports inside the plan-first workflow: what start_assignment learns from a lab sheet, a friend's
+finished report and the student's screenshots, the questions it adds to the checklist because of that, and
+the outline handed over once the plan is approved.
 
-prepare() reads the lab sheet (module, title, aim, activities, observation tables, discussion questions) and
-the reference report (experiment no., instructor, dates, section order), copies the screenshots into the job's
-assets folder (PDF pages are rendered and trimmed), and returns a Markdown skeleton in the KDU lab report
-layout with every cover and observation-sheet detail already filled in. The AI then reads the screenshots,
-writes the sections and records the values it read as facts. build() checks the draft (AI tells,
-screenshot consistency, arithmetic, leftovers) and only then builds, checks the layout and exports the PDF.
+- parse_lab_sheet: module, title, aim, activities, observation tables, discussion questions, and the steps
+  where the student chose or estimated something.
+- parse_reference: experiment no., instructor, dates and section order of the friend's report.
+- collect_observations: copy screenshots (and rendered, trimmed PDF pages) into the report's assets folder.
+- clarifying_questions: questions to ask before writing, each tied to a lesson from the Solar PV and Wind Power
+  reports, with a proposed answer.
+- skeleton: the report outline in the student's layout with the confirmed details filled in.
 
-The rules in LAB_RULES are the lessons from building the Solar PV and Wind Power reports by hand.
+LAB_RULES and SCREENSHOT_CHECKLIST are the lessons themselves (docs/lab-report-learnings.md).
 """
 
 from __future__ import annotations
@@ -16,7 +19,6 @@ import datetime as dt
 import json
 import re
 import shutil
-from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import ingest
@@ -32,16 +34,18 @@ Source roles
 - Lab sheet: the task. Its procedure steps, observation tables and discussion questions decide the content.
   Answer every discussion question, written out in full in bold, in the order of the lab sheet.
 - Reference report (a friend's finished report): structure and layout only, plus the instructor's name, the
-  experiment number and the date of performance when the student says so. Never copy its wording, data,
+  experiment number and the date of performance once the student confirms them. Never copy its wording, data,
   figures or results. Write fresh text from the student's own data.
-- Student profile: name, SVC no., course, group and partners come from get_profile. Do not ask again.
+- Student profile: name, SVC no., course, group and partners come from get_profile. Confirm, don't re-ask.
 - Submission date: the day the report is delivered (today) unless the student gives another.
+- Ask before you write. Everything the checklist questions settle (cover details, missing values, choices and
+  estimates, mismatches between screenshots) is answered by the student first, in one round of questions.
 - Observations (screenshots, exported PDFs): the only source of results. Every number in the Observation
   Sheet, Calculation, Discussion and Conclusion must come from them or be worked out from them.
 
 Reading the screenshots
 - Open and read every screenshot yourself before writing. Record each value you read as a fact
-  {name, value, unit, source} and pass the list to build_lab_report.
+  {name, value, unit, source}; check_observations uses the list before export.
 - Read values off graphs with care (the gridlines, not the nearest label) and say "about" for read-off values.
   State a range ("about 13 to 14 m/s") when the curve does not pin one value.
 - If the student re-runs a simulation, every value from the old run is superseded: list the old values in
@@ -49,14 +53,15 @@ Reading the screenshots
 - Cross-check values that depend on each other. For example a Weibull k and mean speed imply a power
   density that should match the wind atlas; percentage losses applied in series combine as
   1 - (1-a)(1-b)..., not a + b + ...; a capacity factor must equal E / (P_rated x 8760).
-- Missing data is flagged, never invented: write [TBD] where it belongs, and tell the student what to send.
+- Missing data is asked for, never invented. If the student cannot give it, keep [TBD] (check_document
+  will not pass it) or use an assumption the student agreed to.
   A sensible assumption (a house load, a site elevation) must be named as an assumption in the text and in
   the reply to the student.
 
 Layout (the KDU experiment layout the student prefers, as in the reference report)
 - Cover: experiment no. top right, the title in large underlined capitals, then a borderless table with the
   instructor and partners on the left and rank & name, SVC no., course, group and both dates on the right.
-  build_lab_report does this from the profile; no build script is needed.
+  cover_style "experiment" does this from the profile and the confirmed details; no build script is needed.
 - Aim (bullets) and Apparatus (hardware and software) on the first body page.
 - Theory in numbered parts (## 1. ..., ## 2. ...), each with its equations as display maths.
 - Procedure under ## sub-headings that follow the lab sheet's activities, as past-tense bullet points.
@@ -74,29 +79,13 @@ Layout (the KDU experiment layout the student prefers, as in the reference repor
 Voice
 - Neutral, first-hand, past tense passive: "The site was opened in the Global Wind Atlas", "SAM predicted".
 - No "the screenshot shows" or "the notes say": describe the subject and cite the figure (@fig:x).
-- Finish with the humanize pass (get_humanizer_guide), then humanize_check must report no strong tells.
+- Finish with the humanize pass (get_humanizer_guide); check_document then reports any strong tell left.
+
+Before the PDF
+- check_observations with every value read from the screenshots (and any superseded values from earlier runs),
+  check_document, check_similarity against the reference report, layout_check (look at the contact sheet).
+- In the reply, name the details taken from the reference report, every assumption, and anything still missing.
 """
-
-
-@dataclass
-class LabJob:
-    job_id: str
-    folder: str
-    assets_dir: str
-    created: str
-    title: str = ""
-    module: str = ""
-    experiment_no: str = ""
-    instructor: str = ""
-    performance_date: str = ""
-    submission_date: str = ""
-    filename: str = ""
-    lab_sheet: str = ""
-    reference_report: str = ""
-    observations: list = field(default_factory=list)  # [{"file", "from", "width_px", "height_px"}]
-    questions: list = field(default_factory=list)
-    detail_sources: dict = field(default_factory=dict)  # which input each cover detail came from
-    docx: str = ""
 
 
 # --------------------------------------------------------------------------- reading the lab sheet
@@ -116,7 +105,7 @@ def _clean_dash(s: str) -> str:
 def parse_lab_sheet(text: str) -> dict:
     """Module, title, aim, activities (procedure headings), observation tables and discussion questions."""
     out: dict = {"module": "", "title": "", "aim": [], "activities": [], "observation_tables": [],
-                 "observation_fields": [], "questions": []}
+                 "observation_fields": [], "questions": [], "choice_steps": []}
     out["module"] = _clean_dash(_grab(text, r"Module code and name"))
     out["title"] = _grab(text, r"Name of the lab class") or _grab(text, r"(?:Title|Practical|Experiment)\s*(?:name)?")
     scope = re.search(r"Scope of the lab class\s*:?(.*?)(?:\n\s*\d+\s+Laboratory|\n\s*1\.1\b)", text, re.I | re.S)
@@ -136,6 +125,12 @@ def parse_lab_sheet(text: str) -> dict:
             head = re.sub(r"^Activity\s*\d+\s*:\s*", "", m.group(2)).strip().rstrip(":")
             out["activities"].append({"number": m.group(1), "heading": _clean_dash(head)})
 
+    # Steps where the student chose, estimated or assumed something: the report needs their answer, not a guess.
+    for m in re.finditer(r"Step\s*\d+\s*:\s*(.+?)(?=\n\s*Step\s*\d+\s*:|\n\s*\d+(?:\.\d+)+\s|\n\s*\d+\s+[A-Z]|\Z)", text, re.S):
+        step = re.sub(r"\s+", " ", re.sub(r"Revised on\s*:?.*?(?:Page \d+ of \d+|$)", " ", m.group(1), flags=re.I | re.S)).strip()
+        if re.search(r"\b(?:choose|select a suitable|select a|estimate|assum\w*|your hometown|if your instructor assigns)\b",
+                     step, re.I) and not re.match(r"(?:record|cross-check|open|generate|save|run)\b", step, re.I):
+            out["choice_steps"].append(step[:300])
     if out["activities"]:
         top = out["activities"][0]["number"].split(".")[0]
         out["activities"] = [a for a in out["activities"] if a["number"].split(".")[0] == top]
@@ -302,10 +297,11 @@ def collect_observations(sources: list[str], assets: Path) -> tuple[list[dict], 
 
 # --------------------------------------------------------------------------- skeleton
 
-def skeleton(job: LabJob, sheet: dict, profile: Profile) -> str:
+def skeleton(lab: dict, profile: Profile) -> str:
     """The report in the student's preferred layout, with the known details filled in and [TBD] where the
     AI has to write or read a value."""
-    title = job.title or sheet.get("title") or "Lab report"
+    d, sheet = lab.get("details") or {}, lab.get("sheet") or {}
+    title = d.get("title") or sheet.get("title") or "Lab report"
     aim = sheet.get("aim") or []
     acts = sheet.get("activities") or []
     md: list[str] = ["# Aim", ""]
@@ -324,15 +320,15 @@ def skeleton(job: LabJob, sheet: dict, profile: Profile) -> str:
     if not tops:
         md += [f"## {TODO}", "", f"- {TODO}", ""]
     md += ["<!-- pagebreak -->", "", "# Observation Sheet", "", "```fields"]
-    md += [f"Date: {job.performance_date or TODO}", f"Name: {profile.name or TODO}",
+    md += [f"Date: {d.get('performance_date') or TODO}", f"Name: {profile.name or TODO}",
            f"SVC number: {profile.reg_no or TODO}", f"Stream: {profile.stream or TODO}",
-           f"Instructor name: {job.instructor or TODO}", f"Practical name: {title}", "```", ""]
+           f"Instructor name: {d.get('instructor') or TODO}", f"Practical name: {title}", "```", ""]
     for i, t in enumerate(sheet.get("observation_tables") or [], 1):
         md += ["| Parameter | Value |", "|---|---|"] + [f"| {r} | {TODO} |" for r in t["rows"]]
         md += ["", f"Table: {t['heading']} {{#tbl:obs{i}}}", ""]
     if not sheet.get("observation_tables"):
         md += ["| Parameter | Value |", "|---|---|", f"| {TODO} | {TODO} |", "", "Table: Observations {#tbl:obs}", ""]
-    for o in job.observations:
+    for o in lab.get("observations") or []:
         md += ["<!-- pagebreak -->", "", f"{TODO} (what this screenshot shows and the values read from it, citing @fig:{_slug(Path(o['file']).stem)})", "",
                f"![{TODO}]({o['file']}){{#fig:{_slug(Path(o['file']).stem)} width=full}}", ""]
     md += ["<!-- pagebreak -->", "", "# Calculation", "", f"## {TODO}", "", f"$$ {TODO} $$", "",
@@ -346,41 +342,83 @@ def skeleton(job: LabJob, sheet: dict, profile: Profile) -> str:
     return "\n".join(md)
 
 
-# --------------------------------------------------------------------------- jobs
+# --------------------------------------------------------------------------- questions before writing
 
-def jobs_root(profile: Profile) -> Path:
-    return profile.out_dir() / "Lab reports"
+def clarifying_questions(lab: dict, profile: Profile, notes: list[str]) -> list[dict]:
+    """The questions to put to the student before anything is written. Each comes from a lesson of the
+    Solar PV and Wind Power reports (why) and carries a proposed answer, so the student can reply 'yes' to most."""
+    qs: list[dict] = []
+    d, sheet, obs = lab.get("details") or {}, lab.get("sheet") or {}, lab.get("observations") or []
+
+    def ask(qid: str, question: str, why: str, proposed: str = "") -> None:
+        qs.append({"id": qid, "question": question, "why": why, "proposed": proposed})
+
+    if lab.get("reference_report"):
+        bits = [f"{k}: {v}" for k, v in (("instructor", d.get("instructor")), ("experiment no.", d.get("experiment_no")),
+                                         ("date of performance", d.get("performance_date"))) if v]
+        ask("reference_details",
+            "From your friend's report I would take only " + (", ".join(bits) or "nothing (none of these were found)")
+            + ". Should I use these on your cover and observation sheet?",
+            "The friend's report is used for layout, instructor and dates only, and only when you say so (solar report).",
+            "Yes, use them.")
+    for key, label in (("instructor", "the instructor's name"), ("experiment_no", "the experiment number"),
+                       ("performance_date", "the date you did the practical")):
+        if not d.get(key):
+            ask(key, f"What is {label}?", "It goes on the cover; it was not in the lab sheet or the reference report.")
+    ask("submission_date", f"Is the submission date {d.get('submission_date')}?",
+        "The submission date is the day the report is handed in unless you say otherwise (wind report).", "Yes.")
+    missing = [lbl for f, lbl in (("name", "name"), ("reg_no", "SVC number"), ("course", "course"), ("group", "group"),
+                                   ("stream", "stream"), ("partners", "lab partners")) if not getattr(profile, f)]
+    if missing:
+        ask("profile", "I don't have your " + ", ".join(missing) + " yet. What are they? (I'll save them for next time.)",
+            "Cover details are stored once in your profile (solar report).")
+    else:
+        ask("profile", f"Same cover details as last time: group {profile.group}, partners "
+            + ", ".join(profile.partners) + "?", "Partners and group can change between practicals.", "Yes.")
+    if not obs:
+        ask("observations", "Please send your observations: the screenshots or exported PDF from the software, and any "
+            "readings you wrote down.", "Every result in the report must come from your own data (both reports).")
+    else:
+        ask("observations_complete", "I have " + str(len(obs)) + " screenshot(s). The lab sheet asks for: "
+            + "; ".join(f"{t['heading']} ({', '.join(t['rows'])})" for t in sheet.get("observation_tables") or [])
+            + ". Is anything missing, or did you note any of these values outside the screenshots?",
+            "A missing value is asked for, never invented (the wind report first went out with a borrowed site).",
+            "I'll list any value I can't find in the screenshots after reading them.")
+    steps = sheet.get("choice_steps") or []
+    if steps:
+        listed = " ".join(f"({chr(97 + i)}) {st}" for i, st in enumerate(steps[:6]))
+        ask("choices", f"The lab sheet leaves these choices or estimates to you: {listed} What did you use for each? "
+            "For any you didn't note, should I make a reasonable assumption and say so in the report?",
+            "Choices and estimates are yours; an assumption must be named as one (the off-grid house load, wind report).",
+            "Use what the screenshots show; assume the rest and mark it as an assumption.")
+    if sheet.get("questions"):
+        ask("discussion", f"The lab sheet has {len(sheet['questions'])} discussion questions. Did your instructor add, drop "
+            "or reword any, or set a word or page limit?", "Every question is answered in order, written out in bold (solar report).",
+            "No changes, no limit.")
+    ask("layout", "Same layout as your last reports (experiment cover, Observation Sheet with each screenshot on its own "
+        "page at full width, questions in bold, bullet conclusion)?", "Your review comments on the solar report set this layout.", "Yes.")
+    for n in notes:
+        ask(f"file_{len(qs)}", f"{n}. Can you send it again?", "A file could not be read.")
+    return qs
 
 
-def save_job(job: LabJob) -> Path:
-    p = Path(job.folder) / "lab_job.json"
-    p.write_text(json.dumps(asdict(job), indent=2, ensure_ascii=False), encoding="utf-8")
-    return p
+SCREENSHOT_CHECKLIST = """After reading the screenshots, and BEFORE writing, add your own questions to the list (save_lab_answers
+extra_questions) for anything that would otherwise be a guess:
+- a value the lab sheet asks for that no screenshot shows (site elevation, roof size, coordinates...);
+- a value you can only read roughly off a graph (rated speed, a rose sector): say what you read and ask;
+- inputs that disagree with each other: e.g. the Weibull k and mean speed in SAM should give the Wind Atlas
+  power density (k = 2 gave 108 W/m2 against 84 W/m2; k = 2.7 matched); string sizing against the inverter
+  limits; a PNom ratio outside the range the lab sheet gives;
+- software defaults the student may not have meant to keep (losses, availability, k = 2);
+- screenshots from more than one run (old and new results), and which one is final;
+- totals that depend on method (losses applied in series give 12.1 %, not the 12.7 % sum).
+"""
 
 
-def load_job(job_id_or_folder: str, profile: Profile) -> LabJob:
-    p = Path(job_id_or_folder).expanduser()
-    if not p.is_dir():
-        p = jobs_root(profile) / job_id_or_folder
-    f = p / "lab_job.json"
-    if not f.is_file():
-        raise FileNotFoundError(f"No lab report job '{job_id_or_folder}'. Call prepare_lab_report first.")
-    data = json.loads(f.read_text(encoding="utf-8"))
-    known = set(LabJob.__dataclass_fields__)
-    return LabJob(**{k: v for k, v in data.items() if k in known})
-
-
-def new_job(profile: Profile, title: str) -> LabJob:
-    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    job_id = f"{_slug(title)[:40]}-{stamp}"
-    folder = jobs_root(profile) / job_id
-    (folder / "assets").mkdir(parents=True, exist_ok=True)
-    return LabJob(job_id=job_id, folder=str(folder), assets_dir=str(folder / "assets"),
-                  created=dt.datetime.now().isoformat(timespec="seconds"))
-
+# --------------------------------------------------------------------------- leftovers
 
 def leftovers(markdown: str) -> list[str]:
-    """Unfinished parts of the skeleton still in the body."""
+    """Unfinished parts of the outline still in the body."""
     out = []
     for n, line in enumerate(markdown.splitlines(), 1):
         if TODO in line or re.search(r"\[(?:insert|add|todo|tbd|placeholder)[^\]]*\]", line, re.I):

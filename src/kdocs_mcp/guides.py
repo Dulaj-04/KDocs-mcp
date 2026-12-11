@@ -410,7 +410,7 @@ Section headings are rendered CENTERED, UPPERCASE and underlined. Write them in 
    worked, problems faced and how they were solved, limitations and improvements.
 9. `# Conclusion`: one paragraph restating what was achieved against the aim.
 
-Experiment layout (simulation and design labs with a lab sheet; used by prepare_lab_report): cover_style
+Experiment layout (simulation and design labs with a lab sheet; start_assignment proposes it): cover_style
 "experiment", then `# Aim` and `# Apparatus`, `# Theory` in numbered `## 1. ...` parts, `# Procedure` under
 the lab sheet's activities, `# Observation Sheet` (a ```fields header, `| Parameter | Value |` tables with the
 unit in the value, one full-width screenshot per page), `# Calculation`, `# Discussion` with each question in

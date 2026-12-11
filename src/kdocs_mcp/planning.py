@@ -30,6 +30,8 @@ DEFAULT_SETTINGS = {
     "toc_depth": 3,
     "citations": "all",
     "refer_to_figures": True,
+    "cover_style": "standard",
+    "full_page_figures": False,
 }
 
 SETTING_HELP = {
@@ -50,6 +52,9 @@ SETTING_HELP = {
     "toc_depth": "Contents page lists headings down to this level (1 = main headings only)",
     "citations": "Citations: all, external_only (no lecture-note citations) or none",
     "refer_to_figures": "Refer to figures in the text (\"as shown in Figure 2\")",
+    "cover_style": "Cover: standard (name, reg no, intake, date) or experiment (lab cover: experiment no., underlined "
+                   "title, instructor and partners | rank & name, SVC no., course, group, dates)",
+    "full_page_figures": "Let software screenshots fill the page so their values can be read",
 }
 
 # Content requirements shown as a tick list. (key, label, default)
@@ -71,6 +76,8 @@ REQUIREMENTS = [
     ("my_input_sections", "Ask for my own input (results, problems, conclusions) before writing the sections I tick", True),
     ("similarity_check", "Run a similarity check against the notes before finishing", True),
     ("pre_submission_check", "Run the pre-submission check (spelling, units, limits)", True),
+    ("check_against_observations", "Check every number against my screenshots/readings and redo the arithmetic before finishing", True),
+    ("humanize_pass", "Final humanize pass: no dashes, no 'not X but Y', no stock AI words (numbers and tables untouched)", True),
 ]
 
 BASE_QUESTIONS = [
@@ -99,6 +106,9 @@ class Plan:
     open_questions: list = field(default_factory=list)
     steps: list = field(default_factory=list)  # [{"n", "title", "status", "note"}]
     sections: list = field(default_factory=list)  # [{"title", "my_input", "questions", "input"}]
+    # Lab reports: what was read from the lab sheet, the reference report and the observations
+    # (tables, discussion questions, cover details to confirm, screenshot paths, assets folder).
+    lab: dict = field(default_factory=dict)
     docx_path: str = ""
     history: list = field(default_factory=list)
 

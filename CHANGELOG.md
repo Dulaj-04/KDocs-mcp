@@ -2,23 +2,27 @@
 
 ## 2.1.0
 
-One-request lab reports, from building the Solar PV and Wind Power reports by hand
-([what was learned](docs/lab-report-learnings.md)).
+Lab reports, extended from what building the Solar PV and Wind Power reports by hand taught
+([what was learned](docs/lab-report-learnings.md)). The plan-first procedure stays the base.
+
+**Planning**
+- `start_assignment` takes `reference_report` and `observations` besides the lab sheet (`brief_path`). It reads
+  the lab sheet (activities, observation tables, discussion questions, steps that leave a choice or estimate to
+  the student), the reference report (experiment no., instructor, dates, section order) and copies the
+  screenshots into an assets folder (PDF pages rendered and trimmed). It adds questions learned from those
+  reports to the checklist, each with the lesson behind it and a proposed answer, plus a checklist for the AI to
+  read the screenshots and ask about anything that would otherwise be a guess. Lab layout defaults (experiment
+  cover, full-page screenshots, A4) are proposed in the checklist.
+- `approve_plan` returns the lab outline (with the confirmed details) and the lab writing rules.
+- `create_document` with a lab plan takes the confirmed experiment details, assets folder and layout from it.
+- New checklist items: check every number against the screenshots, and a final humanize pass.
 
 **New tools**
-- `prepare_lab_report`: reads the lab sheet (module, title, aim, activities, observation tables, discussion
-  questions) and a reference report (experiment no., instructor, dates, section order), copies the screenshots
-  into a job folder (PDF pages rendered and trimmed), and returns a Markdown skeleton with the cover and
-  observation header filled in, `[TBD]` where the AI must write, the writing rules, and where each detail came from.
-- `build_lab_report`: gates (no `[TBD]`, no strong AI tells, no observation errors), then builds with the
-  experiment cover, A4 and full-page screenshots; runs `check_document`, a similarity check against the
-  reference report and `layout_check`; exports the PDF; `deliver_to` copies the files.
 - `humanize_check` and `get_humanizer_guide`: AI-writing lint and rewrite rules, after the Humanizer skill
   (github.com/blader/humanizer, MIT).
-- `check_observations`: report against the facts read from the screenshots (unused, contradicting and
+- `check_observations`: report against the values read from the screenshots (unused, contradicting and
   superseded values, missing screenshots, untraced table values) and a recomputation of every numeric
   display equation.
-- MCP prompt `lab_report` for the whole flow.
 
 **Layout**
 - `cover_style="experiment"`: the KDU lab cover (experiment no., underlined title, borderless table of
@@ -32,6 +36,8 @@ One-request lab reports, from building the Solar PV and Wind Power reports by ha
 - `set_profile` stores `rank`, `course`, `stream`, `group` and `partners` for the lab cover.
 
 **Checks**
+- `check_document` also reports strong AI-writing tells and worked equations whose numbers don't give the
+  stated result.
 - `check_document` accepts an Observation section in place of Result in lab reports, and no longer reports
   a "repeated word" across table cells or paragraphs. The experiment cover does not ask for an intake.
 

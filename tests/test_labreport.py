@@ -1,5 +1,5 @@
-"""One-prompt lab reports: experiment cover, full-page screenshots, observation header, stored lab profile,
-humanize lint, screenshot consistency and arithmetic checks, prepare_lab_report / build_lab_report."""
+"""Lab reports: experiment cover, full-page screenshots, observation header, stored lab profile, humanize lint,
+screenshot consistency and arithmetic checks, and the lab questions added to the plan-first workflow."""
 
 import shutil
 
@@ -245,47 +245,70 @@ def test_parse_lab_sheet_and_reference():
     assert ref["performance_date"] == "28/10/2026" and ref["sections"][0] == "AIM"
 
 
-# --------------------------------------------------------------------------- the one-prompt flow
+# --------------------------------------------------------------------------- lab reports in the plan-first flow
 
 
-def test_prepare_and_build_lab_report(home):
+def _call(name, args):
+    import json
+
+    import anyio
+
+    res = anyio.run(server.mcp.call_tool, name, args)
+    return json.loads(res.content[0].text)
+
+
+def test_lab_plan_asks_learned_questions_then_hands_out_the_outline(home, monkeypatch):
+    monkeypatch.delenv("KDOCS_MCP_REQUIRE_PLAN", raising=False)  # the real, gated behaviour
     (home / "in").mkdir()
     (home / "in" / "sheet.txt").write_text(LAB_SHEET, encoding="utf-8")
     (home / "in" / "ref.txt").write_text(REFERENCE, encoding="utf-8")
     shots = home / "in" / "shots"
     shots.mkdir()
     _shot(shots / "Results.png")
-    prep = server.prepare_lab_report(lab_sheet=str(home / "in" / "sheet.txt"), reference_report=str(home / "in" / "ref.txt"),
-                                     observations=[str(shots)], submission_date="11/12/2026")
-    assert prep["details"]["instructor"] == "Mr A.B.C. Perera"
-    assert prep["detail_sources"]["experiment_no"] == "reference report" and prep["detail_sources"]["partners"] == "profile"
-    assert prep["screenshots"][0]["file"] == "results.png"
-    sk = prep["skeleton_markdown"]
-    assert "```fields" in sk and "Instructor name: Mr A.B.C. Perera" in sk
-    assert "**2. Discuss the difference between HAWT and VAWT turbines.**" in sk and "[TBD]" in sk
-    # the skeleton itself is not finished, so nothing is built
-    blocked = server.build_lab_report(prep["job_id"], sk, export_pdf=False)
-    assert blocked["status"] == "needs_changes" and blocked["gates"]["unfinished"]
-    # AI tells and a stale value block the build too
-    facts = [{"name": "Capacity factor", "value": "16.1", "unit": "%", "source": "results.png"}]
-    bad = server.build_lab_report(prep["job_id"], _body(cf="17.9", extra=" Overall, it is not just a choice, but a philosophy."),
-                                  facts=facts, superseded_values=[{"value": "17.9", "unit": "%"}], export_pdf=False)
-    assert bad["status"] == "needs_changes"
-    assert bad["gates"]["humanize"]["strong_tells"] and bad["gates"]["observations"]
-    done = server.build_lab_report(prep["job_id"], _body(), facts=facts, export_pdf=False,
-                                   deliver_to=str(home / "deliver"))
-    assert done["status"] == "built", done
-    d = docx.Document(done["docx"])
-    assert any(p.text.startswith("EXPERIMENT NO.") for p in d.paragraphs)
-    assert d.sections[0].page_width.cm == pytest.approx(21.0, abs=0.1)  # A4
-    assert sorted(p.name.split(".", 1)[1] for p in (home / "deliver").iterdir()) == ["docx", "kdocs.json"]
+    start = _call("start_assignment", {"request": "Write my wind power lab report", "template": "lab_report",
+                                       "brief_path": str(home / "in" / "sheet.txt"),
+                                       "reference_report": str(home / "in" / "ref.txt"), "observations": [str(shots)]})
+    lab = start["lab"]
+    assert lab["details_to_confirm"]["instructor"] == "Mr A.B.C. Perera"
+    assert lab["screenshots"][0]["file"] == "results.png"
+    ids = [q["id"] for q in lab["questions"]]
+    for want in ("reference_details", "submission_date", "profile", "observations_complete", "discussion", "layout"):
+        assert want in ids, want
+    assert all(q["why"] for q in lab["questions"])
+    assert any(q.startswith("From your friend's report") for q in start["open_questions"])
+    assert "Weibull" in lab["screenshot_checklist"] and "LAB REPORT" in start["instruction"]
+    assert "Cover: standard" in start["checklist"] and "**experiment**" in start["checklist"]
+    # nothing is written before the plan is approved
+    body = _body()
+    assert "No approved plan" in server.create_document(template="lab_report", title="T", body_markdown=body,
+                                                        plan_id=start["plan_id"])["error"]
+    pid = start["plan_id"]
+    server.save_plan(pid, steps=["Read screenshots", "Write", "Check", "Export"],
+                     answers={"lab_reference_details": "yes", "experiment_no": "02", "notes": "none"},
+                     sections=["Aim", "Theory", "Observation Sheet", "Discussion", "Conclusion"], input_sections=[])
+    ok = server.approve_plan(pid, "yes go ahead")
+    outline = ok["lab_outline"]
+    assert "Instructor name: Mr A.B.C. Perera" in outline and "**1. Compare on-grid and off-grid wind power systems.**" in outline
+    assert "Ask before you write" in ok["lab_rules"]
+    res = server.create_document(template="lab_report", title="Design of Wind Power Systems", body_markdown=body,
+                                 plan_id=pid)
+    assert "error" not in res, res
+    d = docx.Document(res["docx"])
+    assert any(p.text.startswith("EXPERIMENT NO.") and p.text.endswith(": 02") for p in d.paragraphs)
+    cells = [c.text for row in d.tables[0].rows for c in row.cells]
+    assert "MR A.B.C. PERERA" in cells and "1. P. ONE" in cells
+    assert d.sections[0].page_width.cm == pytest.approx(21.0, abs=0.1)  # A4 from the lab defaults
 
 
-@pytest.mark.skipif(not (shutil.which("soffice") or shutil.which("libreoffice")), reason="needs LibreOffice")
-def test_build_lab_report_exports_pdf_and_checks_layout(home):
-    (home / "sheet.txt").write_text(LAB_SHEET, encoding="utf-8")
-    _shot(home / "results.png")
-    prep = server.prepare_lab_report(lab_sheet=str(home / "sheet.txt"), observations=[str(home / "results.png")])
-    done = server.build_lab_report(prep["job_id"], _body(), experiment_no="2", instructor="Mr X")
-    assert done["status"] == "built" and done.get("pdf") and done["pages"] >= 2
-    assert done["layout"].get("contact_sheet")
+def test_check_document_reports_ai_tells_and_wrong_arithmetic(home):
+    md = _body() + "\n$$E = 0.41 \\times 8760 = 4{,}000\\ \\text{kWh}$$\n\nIt is worth noting that this worked.\n"
+    res = server.create_document(template="lab_report", title="T", body_markdown=md.replace("results.png", "x.png"), filename="chk")
+    rep = server.check_document(res["docx"])
+    msgs = " ".join(i["message"] for i in rep["issues"])
+    assert "Sounds AI-written (run-up)" in msgs and "works out to 3591.6" in msgs
+    assert rep["summary"]["ready_to_submit"] is False
+
+
+def test_plain_lab_report_without_lab_files_keeps_the_old_checklist(home):
+    start = _call("start_assignment", {"request": "Lab 4 report", "template": "lab_report"})
+    assert "lab" not in start and "Title of the assignment" in " ".join(start["open_questions"])
