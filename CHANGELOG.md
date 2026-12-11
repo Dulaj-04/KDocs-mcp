@@ -1,5 +1,40 @@
 # Changelog
 
+## 2.1.0
+
+One-request lab reports, from building the Solar PV and Wind Power reports by hand
+([what was learned](docs/lab-report-learnings.md)).
+
+**New tools**
+- `prepare_lab_report`: reads the lab sheet (module, title, aim, activities, observation tables, discussion
+  questions) and a reference report (experiment no., instructor, dates, section order), copies the screenshots
+  into a job folder (PDF pages rendered and trimmed), and returns a Markdown skeleton with the cover and
+  observation header filled in, `[TBD]` where the AI must write, the writing rules, and where each detail came from.
+- `build_lab_report`: gates (no `[TBD]`, no strong AI tells, no observation errors), then builds with the
+  experiment cover, A4 and full-page screenshots; runs `check_document`, a similarity check against the
+  reference report and `layout_check`; exports the PDF; `deliver_to` copies the files.
+- `humanize_check` and `get_humanizer_guide`: AI-writing lint and rewrite rules, after the Humanizer skill
+  (github.com/blader/humanizer, MIT).
+- `check_observations`: report against the facts read from the screenshots (unused, contradicting and
+  superseded values, missing screenshots, untraced table values) and a recomputation of every numeric
+  display equation.
+- MCP prompt `lab_report` for the whole flow.
+
+**Layout**
+- `cover_style="experiment"`: the KDU lab cover (experiment no., underlined title, borderless table of
+  instructor and partners | rank & name, SVC no., course, group, dates). On `create_document` and
+  `update_document_settings`, or as a default in `document_defaults`.
+- `full_page_figures`: screenshots may fill the page height. An explicit `max_height_cm` now also replaces
+  the half-page cap.
+- ```` ```fields ```` block: "Label : value" lines on one tab stop (observation sheet header).
+
+**Profile**
+- `set_profile` stores `rank`, `course`, `stream`, `group` and `partners` for the lab cover.
+
+**Checks**
+- `check_document` accepts an Observation section in place of Result in lab reports, and no longer reports
+  a "repeated word" across table cells or paragraphs. The experiment cover does not ask for an intake.
+
 ## 2.0.0
 
 Lessons from producing a complete industrial visit report end to end.

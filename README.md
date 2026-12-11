@@ -13,6 +13,12 @@ step by step, and this server lays everything out in the department's house styl
 <sub>Sample output for a placeholder student, built from <a href="examples/full_assignment.md"><code>examples/full_assignment.md</code></a>
 and rendered with LibreOffice. In Word, the cover uses Aptos and Agency FB.</sub>
 
+> **What's new in 2.1:** a whole lab report from one request. Attach the lab sheet, a friend's report (for the
+> layout) and your screenshots, and say "write my lab report". KDocs fills in the experiment cover from your saved
+> details, gives the screenshots a full page each, checks every number against the screenshots and re-does the
+> arithmetic, and won't build while the text still reads as AI-written.
+> [One-request lab reports ↓](#one-request-lab-reports) · [What we learned](docs/lab-report-learnings.md)
+>
 > **What's new in 2.0:** lessons from building a full 14-page visit report end to end. It now follows the
 > brief's page setup (A4, 2 cm margins, Times New Roman 12 pt, single spacing, contents with main headings
 > only) with no clean-up script. It keeps your previous versions, holds your review comments until you say
@@ -274,6 +280,35 @@ If your department always asks for the same format, save it once as your default
 
 <sub>The same content: house style on the left, and a brief's format on the right (A4, 2 cm margins,
 Times New Roman 12 pt, single spacing).</sub>
+
+For lab reports, also save what goes on the lab cover. You only do this once:
+
+> My course is Electrical and Electronics Engineering (stream EE), group 07. My lab partners are
+> S. Perera, M. Silva and K. Fernando. Use the experiment cover, A4 and full-page screenshots for lab reports.
+
+### One-request lab reports
+
+> Write my lab report. The lab sheet, my friend's report and my SAM screenshots are attached.
+
+That is all. KDocs reads the lab sheet (module, title, aim, activities, observation tables and discussion
+questions) and the friend's report (experiment number, instructor, date of performance and section order;
+never its wording or results). It then lays out a skeleton in this order: cover, Aim and Apparatus,
+numbered Theory, Procedure under the lab sheet's activities, Observation Sheet (a "Field : value" header,
+Parameter / Value tables, and each screenshot on its own page), Calculation, Discussion with each question
+in bold, and a bullet Conclusion.
+
+The AI reads every screenshot, writes the sections and lists the values it read. Before anything is built:
+
+- **No gaps:** every `[TBD]` must be filled, or the AI asks you for the missing data instead of inventing it.
+- **No AI tells:** `humanize_check` looks for dashes, not-X-but-Y contrasts, "It is worth noting",
+  "crucial/robust/highlight" and the like (after the [Humanizer](https://github.com/blader/humanizer) skill).
+- **Numbers match the screenshots:** a value that contradicts its screenshot, an old value left over from an
+  earlier run, or an equation whose numbers don't give the stated result stops the build.
+
+Then it builds the Word file and PDF, checks the layout (contact sheet), checks the text is not too close to
+your friend's report, and tells you which details came from their report and what it assumed. The submission
+date is today unless you say otherwise. To see how this was worked out, read
+[What two real lab reports taught KDocs](docs/lab-report-learnings.md).
 
 ### 2. Start an assignment, and answer the checklist and questions
 
@@ -633,7 +668,11 @@ The AI calls these for you. The list shows what the server can do.
 | | `save_plan`, `approve_plan` | Store your answers and the step plan; approval needs your own words |
 | | `update_plan_step`, `get_plan` | Track progress and check in with you after each step |
 | | `ask_section_input`, `save_section_input` | "Get my input here": ask you about a ticked section, and keep your answers word for word |
-| Profile | `get_profile`, `set_profile` | Name, reg no, intake and output folder, stored once |
+| Lab reports | `prepare_lab_report` | Read the lab sheet and a reference report, collect your screenshots, and return a filled-in skeleton and the writing rules |
+| | `build_lab_report` | Check the draft (gaps, AI tells, numbers against screenshots), then build, check, lay out and export the report |
+| | `humanize_check`, `get_humanizer_guide` | Find AI-writing tells in the text, and the rules for rewriting them |
+| | `check_observations` | Compare the report with the values read from the screenshots, and re-do the arithmetic |
+| Profile | `get_profile`, `set_profile` | Name, reg no, intake and output folder, plus course, stream, group and partners for lab covers, stored once |
 | Writing | `list_templates`, `get_writing_guide` | Templates, and the writing rules (house style, student voice) |
 | | `create_document` | Build the Word file (only once a plan is approved) |
 | Your material | `extract_assignment_brief` | Pull the module, title, date, instructions, questions and marks from a brief |

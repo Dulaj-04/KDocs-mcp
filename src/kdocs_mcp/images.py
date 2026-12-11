@@ -335,7 +335,8 @@ PHOTO_MAX_H_LANDSCAPE = 3.6
 SIZE_WORDS = {"small": 0.35, "medium": 0.6, "large": 0.8, "full": 1.0}  # share of the figure width
 
 
-def fit_size(w_px: int, h_px: int, ext: str, max_w: float, share: float | None = None) -> tuple[float, list[str]]:
+def fit_size(w_px: int, h_px: int, ext: str, max_w: float, share: float | None = None,
+             max_h: float | None = None) -> tuple[float, list[str]]:
     """Width in inches for one image placed on its own, and notes about its quality.
 
     Too small and detail is lost; too large and the layout breaks. So:
@@ -344,13 +345,18 @@ def fit_size(w_px: int, h_px: int, ext: str, max_w: float, share: float | None =
     - nothing is enlarged past MIN_DPI, since that only makes it blurry;
     - nothing is taller than about half a page.
     share: a fraction of max_w asked for by the author; it is still held inside the limits.
+    max_h: height limit in inches that replaces the half-page one (an explicit max_height_cm, or a document
+        with full_page_figures, so a software screenshot can fill its page and stay readable).
     """
     notes: list[str] = []
     aspect = w_px / h_px
     photo = ext.lower() in (".jpg", ".jpeg", ".tif", ".tiff")
+    asked_h = max_h
     max_h = MAX_H_PORTRAIT if aspect < 0.95 else MAX_H_SQUARE if aspect < 1.2 else MAX_H_LANDSCAPE
     if photo:  # a photo needs less room than a screenshot: about 8 cm tall for a portrait one
         max_h = PHOTO_MAX_H_PORTRAIT if aspect < 0.95 else PHOTO_MAX_H_SQUARE if aspect < 1.2 else PHOTO_MAX_H_LANDSCAPE
+    if asked_h:
+        max_h = asked_h
     if share is not None:
         width = max_w * share
     elif photo:

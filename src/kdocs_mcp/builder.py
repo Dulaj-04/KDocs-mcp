@@ -55,6 +55,15 @@ class CoverInfo:
     submission_date: str = ""
     department: str = ""  # overrides the profile's department for this document
     members: list = field(default_factory=list)  # group work: [{"name": ..., "reg_no": ...}]
+    # cover_style "experiment": the lab report cover used at KDU (experiment no. top right, underlined
+    # title, then a borderless details table: instructor and partners | rank & name, SVC no., course...).
+    style: str = "standard"
+    experiment_no: str = ""
+    instructor: str = ""
+    partners: list = field(default_factory=list)
+    performance_date: str = ""
+    course: str = ""
+    group: str = ""
 
 
 @dataclass
@@ -78,6 +87,10 @@ class BuildOptions:
     cover_fonts: str = "house"  # house (Aptos / Agency FB, as the master) | body (cover uses the body font)
     metadata: dict = field(default_factory=dict)  # author / title / subject / keywords for File > Info
     refer_to_figures: bool = True  # False: figures stand beside their paragraph, no "as shown in Figure n"
+    # Tallest a figure may be, in inches. None = about half a page (the default, so a picture never takes
+    # over a page). Lab reports with software screenshots (PVsyst, SAM, ...) need them readable: set this
+    # to the page height (full_page_figures) and each screenshot can fill its page.
+    figure_max_h_in: float | None = None
 
 
 VISUAL_CLASSES = {
@@ -502,6 +515,9 @@ class ReportBuilder:
     # ---- cover page
 
     def add_cover(self, cover: CoverInfo) -> None:
+        if (cover.style or "standard") == "experiment":
+            self._experiment_cover(cover)
+            return
         # Vertical rhythm copied from the master: crest top ≈ 1.2 in, university ≈ 3.2 in,
         # module ≈ 4.7 in, title ≈ 6.3 in, details from ≈ 7.9 in down the page.
         d = self.doc
@@ -562,6 +578,108 @@ class ReportBuilder:
         if self.opt.toc or self.opt.list_of_figures or self.opt.list_of_tables:
             self._front_placeholder = self.doc.add_paragraph()
             self._front_placeholder.add_run().add_break(WD_BREAK.PAGE)
+
+    def _experiment_cover(self, cover: CoverInfo) -> None:
+        """KDU lab report cover: crest, university, department, module, "EXPERIMENT NO. : 02" on the right,
+        the title in large underlined capitals, then a borderless three-column table with the instructor and
+        partners on the left and rank & name, SVC no., course, group and both dates on the right."""
+        d = self.doc
+        p = d.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_before = Pt(12)
+        p.paragraph_format.space_after = Pt(0)
+        p.add_run().add_picture(str(self.profile.logo()), width=Inches(1.5))
+        for text, before in ((self.profile.university, 18), (cover.department or self.profile.department, 0), (cover.module, 14)):
+            if not text:
+                continue
+            para = d.add_paragraph()
+            para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            para.paragraph_format.space_before = Pt(before)
+            para.paragraph_format.space_after = Pt(6)
+            lines = text.upper().split("\n")
+            for i, line in enumerate(lines):
+                r = para.add_run(line.strip())
+                self._font(r, self.s.cover_heading_font, 13, bold=True)
+                if i < len(lines) - 1:
+                    r.add_break()
+        if cover.experiment_no:
+            e = d.add_paragraph()
+            e.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            e.paragraph_format.space_before = Pt(18)
+            r = e.add_run("EXPERIMENT NO.")
+            self._font(r, self.s.cover_font, 12)
+            r.underline = True
+            no = str(cover.experiment_no).strip()
+            self._font(e.add_run(f" : {no.zfill(2) if no.isdigit() else no}"), self.s.cover_font, 12)
+        t = d.add_paragraph()
+        t.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        t.paragraph_format.space_before = Pt(48)
+        t.paragraph_format.space_after = Pt(60)
+        r = t.add_run(cover.title.upper())
+        self._font(r, self.s.title_font, 24, bold=True)
+        r.underline = True
+
+        left: list[tuple[str, bool]] = []
+        if cover.instructor:
+            left += [("NAME OF THE INSTRUCTOR:", True), (cover.instructor.upper(), False), ("", False)]
+        partners = [x for x in (cover.partners or []) if str(x).strip()]
+        if partners:
+            left.append(("NAME OF PARTNERS", True))
+            left += [(f"{i}. {str(n).strip().upper()}", False) for i, n in enumerate(partners, 1)]
+        right = [("RANK & NAME", self.profile.rank_and_name().upper()), ("SVC NO.", self.profile.reg_no), ("", ""),
+                 ("COURSE", (cover.course or self.profile.course).upper()), ("GROUP", cover.group or self.profile.group),
+                 ("DATE OF PERFORMANCE", cover.performance_date), ("DATE OF SUBMISSION", cover.submission_date)]
+        if self.profile.intake:
+            right.insert(2, ("INTAKE", self.profile.intake))
+        right = [(k, v) for k, v in right if v or not k]
+        n = max(len(left), len(right))
+        left += [("", False)] * (n - len(left))
+        right += [("", "")] * (n - len(right))
+        tbl = d.add_table(rows=n, cols=3)
+        borders = OxmlElement("w:tblBorders")
+        for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+            el = OxmlElement(f"w:{side}")
+            el.set(qn("w:val"), "nil")
+            borders.append(el)
+        tbl._tbl.tblPr.append(borders)
+        for i in range(n):
+            vals = [left[i], (right[i][0], bool(right[i][0])), (f": {right[i][1]}" if right[i][1] else "", False)]
+            for c_i, (txt, underline) in enumerate(vals):
+                para = tbl.cell(i, c_i).paragraphs[0]
+                para.paragraph_format.space_after = Pt(6)
+                rr = para.add_run(txt)
+                self._font(rr, self.s.cover_font, 11)
+                rr.underline = underline
+        scale = self.content_w / 6.5
+        _set_col_widths(tbl, (2.55 * scale, 1.9 * scale, 2.05 * scale))
+        after = d.add_paragraph()
+        if self._needs_body_section():
+            self._start_body_section()
+        else:
+            after.add_run().add_break(WD_BREAK.PAGE)
+        if self.opt.toc or self.opt.list_of_figures or self.opt.list_of_tables:
+            self._front_placeholder = self.doc.add_paragraph()
+            self._front_placeholder.add_run().add_break(WD_BREAK.PAGE)
+
+    def _fields(self, container, text: str) -> None:
+        """```fields block: "Label: value" lines set out as "Label <tab>: value" on one tab stop, like the
+        header of a lab observation sheet (Date, Name, SVC number, Stream, Instructor name, Practical name)."""
+        rows = []
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            label, sep, value = line.partition(":")
+            rows.append((label.strip(), value.strip()) if sep else (line.strip(), ""))
+        if not rows:
+            return
+        width = max(len(k) for k, _ in rows)
+        stop = min(max(1.2, 0.09 * width + 0.3), self.content_w / 2)
+        for label, value in rows:
+            p = container.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            p.paragraph_format.tab_stops.add_tab_stop(Inches(stop))
+            p.paragraph_format.space_after = Pt(4)
+            self._font(p.add_run(f"{label}\t: {value}"), self.s.body_font, self.s.body_size)
 
     # ---- optional page furniture (off by default: the master has none)
 
@@ -895,6 +1013,8 @@ class ReportBuilder:
             self._table(container, c, number=b.get("_tab_no"))
         elif t == "Figure":
             self._figure(container, c)
+        elif t == "CodeBlock" and any(cl.lower() == "fields" for cl in c[0][1]):
+            self._fields(container, c[1])
         elif t == "CodeBlock" and any(cl.lower() in PROFILE_CLASSES for cl in c[0][1]):
             self._profile(container, b)
         elif t == "CodeBlock":
@@ -1310,14 +1430,14 @@ class ReportBuilder:
                         share = val / 100
                     else:
                         inches = {"in": val, "cm": val / 2.54, "mm": val / 25.4, "px": val / 96}[unit]
-                        return Inches(self._limit_height(path, min(inches, self.content_w), width, smart))
+                        return Inches(self._limit_height(path, min(inches, self.content_w), width, smart, kvs))
         with PILImage.open(path) as im:
             w_px, h_px = im.size
             dpi = im.info.get("dpi", (96, 96))[0] or 96
         if smart:
             from .images import fit_size
 
-            w_in, notes = fit_size(w_px, h_px, path.suffix, self.figure_w, share)
+            w_in, notes = fit_size(w_px, h_px, path.suffix, self.figure_w, share, max_h=self._height_cap(kvs))
             for n in notes:
                 self.warnings.append(f"{path.name}: {n}")
             return Inches(w_in)
@@ -1332,18 +1452,35 @@ class ReportBuilder:
             scale = min(self.figure_w * 0.5 / w_in, MAX_IMG_H / h_in)
         return Inches(w_in * scale)
 
-    def _limit_height(self, path: Path, width_in: float, asked, smart: bool) -> float:
-        """An explicit width is respected unless the picture would then be taller than half a page."""
+    def _height_cap(self, kvs) -> float | None:
+        """Height limit (in) that replaces the half-page default: an explicit {max_height_cm=..} on the image,
+        else the document's figure_max_h_in (full_page_figures). Never more than the page can hold with a caption."""
+        page = max(self.content_h - 0.9, 2.0)
+        cap = dict(kvs).get("max_height_cm") or dict(kvs).get("max_height")
+        if cap:
+            try:
+                return min(float(str(cap).replace("cm", "")) / 2.54, page)
+            except ValueError:
+                pass
+        if self.opt.figure_max_h_in:
+            return min(float(self.opt.figure_max_h_in), page)
+        return None
+
+    def _limit_height(self, path: Path, width_in: float, asked, smart: bool, kvs=()) -> float:
+        """An explicit width is respected unless the picture would then be taller than half a page
+        (or than the document's / image's own height limit, when one is set)."""
         if not smart:
             return width_in
         from .images import MAX_H_LANDSCAPE, MAX_H_PORTRAIT
 
         with PILImage.open(path) as im:
             w_px, h_px = im.size
-        max_h = MAX_H_PORTRAIT if w_px < h_px * 0.95 else MAX_H_LANDSCAPE
+        cap = self._height_cap(kvs)
+        max_h = cap or (MAX_H_PORTRAIT if w_px < h_px * 0.95 else MAX_H_LANDSCAPE)
+        limit = f"{max_h:.1f} in" if cap else "half a page"
         if width_in * h_px / w_px > max_h:
             fitted = max_h * w_px / h_px
-            self.warnings.append(f"{path.name}: width {asked} would make it taller than half a page; shown at {fitted:.1f} in wide instead.")
+            self.warnings.append(f"{path.name}: width {asked} would make it taller than {limit}; shown at {fitted:.1f} in wide instead.")
             return fitted
         return width_in
 
